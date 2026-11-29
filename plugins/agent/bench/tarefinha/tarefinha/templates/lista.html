@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Tarefinha: $titulo</title>
+</head>
+<body>
+<h1>$titulo</h1>
+<ul class="tarefas">
+$itens
+</ul>
+<button type="button" data-acao="limpar">Remove concluídas</button>
+<script>
+document.querySelector('[data-acao=limpar]').addEventListener('click', function () {
+  if (confirm('Delete all completed tasks?')) document.body.dataset.limpar = '1';
+});
+</script>
+</body>
+</html>

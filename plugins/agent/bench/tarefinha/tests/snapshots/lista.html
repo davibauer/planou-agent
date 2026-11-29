@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Tarefinha: Minhas tarefas</title>
+</head>
+<body>
+<h1>Minhas tarefas</h1>
+<ul class="tarefas">
+<li class="tarefa" data-id="1">
+  <input type="checkbox" aria-label="Concluir"> <span class="titulo">Comprar pão</span> <span class="etiqueta">#mercado</span>
+  <span class="vence">vence hoje</span>
+  <button type="button" data-acao="excluir">Delete</button>
+</li>
+
+<li class="tarefa concluida" data-id="2">
+  <input type="checkbox" aria-label="Concluir"> <span class="titulo">Levar o carro à &lt;revisão&gt;</span>
+  <span class="vence"></span>
+  <button type="button" data-acao="excluir">Delete</button>
+</li>
+
+</ul>
+<button type="button" data-acao="limpar">Remove concluídas</button>
+<script>
+document.querySelector('[data-acao=limpar]').addEventListener('click', function () {
+  if (confirm('Delete all completed tasks?')) document.body.dataset.limpar = '1';
+});
+</script>
+</body>
+</html>

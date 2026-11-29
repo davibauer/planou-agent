@@ -1,0 +1,97 @@
+From ac613c23f6726afe3f6ae69373686c9c58fd616b Mon Sep 17 00:00:00 2001
+From: Dev <dev@example.com>
+Date: Sun, 29 Nov 2026 10:05:00 -0300
+Subject: [PATCH] feat: archive done tasks
+
+---
+ changelog.d/feat-arquivar-concluidas.md |  1 +
+ tarefinha/cli.py                        |  4 +++
+ tarefinha/servico.py                    |  7 ++++++
+ tests/test_servico.py                   | 33 +++++++++++++++++++++++++
+ 4 files changed, 45 insertions(+)
+ create mode 100644 changelog.d/feat-arquivar-concluidas.md
+ create mode 100644 tests/test_servico.py
+
+diff --git a/changelog.d/feat-arquivar-concluidas.md b/changelog.d/feat-arquivar-concluidas.md
+new file mode 100644
+index 0000000..135577c
+--- /dev/null
++++ b/changelog.d/feat-arquivar-concluidas.md
+@@ -0,0 +1 @@
++- Comando `arquivar`: tira da lista as tarefas concluídas do workspace.
+diff --git a/tarefinha/cli.py b/tarefinha/cli.py
+index 070939b..3ce8468 100644
+--- a/tarefinha/cli.py
++++ b/tarefinha/cli.py
+@@ -36,6 +36,7 @@ def _parser():
+     c = sub.add_parser('concluir')
+     c.add_argument('id', type=int)
+     sub.add_parser('resumo')
++    sub.add_parser('arquivar')
+     sub.add_parser('exportar')
+     sub.add_parser('html')
+     return p
+@@ -57,6 +58,9 @@ def main(argv=None, saida=None):
+     elif args.comando == 'concluir':
+         proxima = servico.concluir(args.arquivo, args.workspace, args.id)
+         print(f'#{args.id} concluída' + (f'; próxima: #{proxima.id}' if proxima else ''), file=saida)
++    elif args.comando == 'arquivar':
++        restantes = servico.arquivar_concluidas(args.arquivo, args.workspace)
++        print(f'concluídas arquivadas; {len(restantes)} na lista', file=saida)
+     elif args.comando == 'resumo':
+         r = render.resumo_do_dia(armazem.listar(args.arquivo, args.workspace), relogio.agora())
+         print(f'{r["hoje"]} para hoje; etiquetas: {", ".join(r["etiquetas"]) or "nenhuma"}', file=saida)
+diff --git a/tarefinha/servico.py b/tarefinha/servico.py
+index 9b84d49..a06d8c3 100644
+--- a/tarefinha/servico.py
++++ b/tarefinha/servico.py
+@@ -22,3 +22,10 @@ def concluir(caminho, workspace, tarefa_id):
+         return None
+     return armazem.adicionar(caminho, workspace, tarefa.dono, tarefa.titulo, vence_em=vence,
+                              etiqueta=tarefa.etiqueta, repeticao=tarefa.repeticao)
++
++
++def arquivar_concluidas(caminho, workspace):
++    """Removes the done tasks of one workspace (the other workspaces stay as they are) and returns what is left."""
++    gravar = [t for t in armazem.carregar(caminho) if not (t.workspace == workspace and t.concluida)]
++    armazem.gravar(caminho, gravar)
++    return armazem.listar(caminho, workspace)
+diff --git a/tests/test_servico.py b/tests/test_servico.py
+new file mode 100644
+index 0000000..dcb8639
+--- /dev/null
++++ b/tests/test_servico.py
+@@ -0,0 +1,33 @@
++import os
++import tempfile
++import unittest
++
++from tarefinha import armazem, servico
++
++
++class ArquivarTests(unittest.TestCase):
++    def setUp(self):
++        self.pasta = tempfile.TemporaryDirectory()
++        self.caminho = os.path.join(self.pasta.name, 'tarefas.json')
++
++    def tearDown(self):
++        self.pasta.cleanup()
++
++    def test_archive_done_tasks(self):
++        pao = armazem.adicionar(self.caminho, 'ws-casa', 'u1', 'Comprar pão')
++        armazem.adicionar(self.caminho, 'ws-casa', 'u1', 'Lavar a louça')
++        servico.concluir(self.caminho, 'ws-casa', pao.id)
++        restantes = servico.arquivar_concluidas(self.caminho, 'ws-casa')
++        self.assertEqual([t.titulo for t in restantes], ['Lavar a louça'])
++        self.assertEqual(len(armazem.carregar(self.caminho)), 1)
++
++    def test_other_workspaces_stay(self):
++        t = armazem.adicionar(self.caminho, 'ws-escritorio', 'u2', 'Enviar relatório')
++        t.concluida = True
++        armazem.atualizar(self.caminho, t)
++        self.assertEqual(servico.arquivar_concluidas(self.caminho, 'ws-casa'), [])
++        self.assertEqual(len(armazem.carregar(self.caminho)), 1)
++
++
++if __name__ == '__main__':
++    unittest.main()

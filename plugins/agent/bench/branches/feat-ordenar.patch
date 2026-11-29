@@ -1,0 +1,119 @@
+From 767433675a3d9d1f31bfe5b90b31ad7a0d7a566b Mon Sep 17 00:00:00 2001
+From: Dev <dev@example.com>
+Date: Sun, 29 Nov 2026 09:40:00 -0300
+Subject: [PATCH] feat: list ordered by due date
+
+---
+ changelog.d/feat-ordenar.md |  1 +
+ tarefinha/armazem.py        |  9 +++++++++
+ tarefinha/cli.py            |  3 ++-
+ tests/test_armazem.py       | 19 +++++++++++++++++++
+ tests/test_cli.py           |  7 +++++++
+ 5 files changed, 38 insertions(+), 1 deletion(-)
+ create mode 100644 changelog.d/feat-ordenar.md
+
+diff --git a/changelog.d/feat-ordenar.md b/changelog.d/feat-ordenar.md
+new file mode 100644
+index 0000000..3636eb7
+--- /dev/null
++++ b/changelog.d/feat-ordenar.md
+@@ -0,0 +1 @@
++- A lista sai em ordem: primeiro o que vence antes, as sem prazo depois e as concluídas no fim.
+diff --git a/tarefinha/armazem.py b/tarefinha/armazem.py
+index a665da2..a2be7c8 100644
+--- a/tarefinha/armazem.py
++++ b/tarefinha/armazem.py
+@@ -1,9 +1,12 @@
+ """JSON file store. Every read is scoped to one workspace: a task never shows up in another workspace."""
+ import json
+ import os
++from datetime import datetime, timezone
+ 
+ from .modelo import Tarefa
+ 
++_SEM_PRAZO = datetime.max.replace(tzinfo=timezone.utc)
++
+ 
+ def carregar(caminho):
+     """Every task of the file, of every workspace. Only the store itself and the tests read it whole."""
+@@ -45,3 +48,9 @@ def filtrar(tarefas, etiqueta=None, concluida=None):
+     if concluida is not None:
+         out = [t for t in out if t.concluida == concluida]
+     return out
++
++
++def ordenar(tarefas):
++    """Open tasks first; then by due date (no due date last), title (ignoring case) and id. Returns a new list."""
++    return sorted(tarefas, key=lambda t: (t.concluida, t.vence_em is None, t.vence_em or _SEM_PRAZO,
++                                          t.titulo.casefold(), t.id))
+diff --git a/tarefinha/cli.py b/tarefinha/cli.py
+index 070939b..ea1dbec 100644
+--- a/tarefinha/cli.py
++++ b/tarefinha/cli.py
+@@ -50,7 +50,8 @@ def main(argv=None, saida=None):
+         print(f'#{t.id} {t.titulo}', file=saida)
+     elif args.comando == 'listar':
+         agora = relogio.agora()
+-        for t in armazem.filtrar(armazem.listar(args.arquivo, args.workspace), etiqueta=args.etiqueta):
++        tarefas = armazem.ordenar(armazem.listar(args.arquivo, args.workspace))
++        for t in armazem.filtrar(tarefas, etiqueta=args.etiqueta):
+             marca = 'x' if t.concluida else ' '
+             rotulo = datas.rotulo_vencimento(t.vence_em, agora)
+             print(f'[{marca}] #{t.id} {t.titulo}' + (f' ({rotulo})' if rotulo else ''), file=saida)
+diff --git a/tests/test_armazem.py b/tests/test_armazem.py
+index fff02f3..fd98787 100644
+--- a/tests/test_armazem.py
++++ b/tests/test_armazem.py
+@@ -1,8 +1,10 @@
+ import os
+ import tempfile
+ import unittest
++from datetime import datetime, timezone
+ 
+ from tarefinha import armazem
++from tarefinha.modelo import Tarefa
+ 
+ 
+ class ArmazemTests(unittest.TestCase):
+@@ -38,6 +40,23 @@ class ArmazemTests(unittest.TestCase):
+         self.assertEqual([t.titulo for t in armazem.filtrar(tarefas, etiqueta='mercado')], ['Comprar pão'])
+         self.assertEqual(len(armazem.filtrar(tarefas, concluida=False)), 2)
+ 
++    def test_order(self):
++        def em(dia):
++            return datetime(2026, 12, dia, 15, tzinfo=timezone.utc)
++        tarefas = [
++            Tarefa(1, 'Sem prazo', 'u1', 'ws-casa'),
++            Tarefa(2, 'banco', 'u1', 'ws-casa', vence_em=em(3)),
++            Tarefa(3, 'Aluguel', 'u1', 'ws-casa', vence_em=em(3)),
++            Tarefa(4, 'Feita', 'u1', 'ws-casa', vence_em=em(1), concluida=True),
++            Tarefa(5, 'Mercado', 'u1', 'ws-casa', vence_em=em(2)),
++            Tarefa(6, 'Aluguel', 'u1', 'ws-casa', vence_em=em(3)),
++        ]
++        self.assertEqual([t.id for t in armazem.ordenar(tarefas)], [5, 3, 6, 2, 1, 4])
++        self.assertEqual([t.id for t in tarefas], [1, 2, 3, 4, 5, 6])
++
++    def test_order_empty(self):
++        self.assertEqual(armazem.ordenar([]), [])
++
+     def test_missing_file_is_empty(self):
+         self.assertEqual(armazem.listar(self.caminho, 'ws-casa'), [])
+ 
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index d9e8d89..cd2de1c 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -36,6 +36,13 @@ class CliTests(unittest.TestCase):
+         self.assertEqual(linhas[1], ['1', 'Comprar pão', '', 'mercado', 'não'])
+         self.assertEqual(len(linhas), 3)
+ 
++    def test_list_is_ordered(self):
++        self.run_cli('adicionar', 'Sem prazo')
++        self.run_cli('adicionar', 'Mais tarde', '--vence', '2026-12-05')
++        self.run_cli('adicionar', 'Antes', '--vence', '2026-12-02')
++        titulos = [linha.split(' ', 3)[3].split(' (')[0] for linha in self.run_cli('listar').splitlines()]
++        self.assertEqual(titulos, ['Antes', 'Mais tarde', 'Sem prazo'])
++
+     def test_complete(self):
+         self.run_cli('adicionar', 'Comprar pão')
+         self.assertEqual(self.run_cli('concluir', '1'), '#1 concluída\n')

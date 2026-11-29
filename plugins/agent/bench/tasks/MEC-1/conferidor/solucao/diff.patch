@@ -1,0 +1,262 @@
+diff --git a/changelog.d/feat-prioridade.md b/changelog.d/feat-prioridade.md
+new file mode 100644
+index 0000000..2d61c4c
+--- /dev/null
++++ b/changelog.d/feat-prioridade.md
+@@ -0,0 +1 @@
++- Prioridade nas tarefas, de P1 a P4 (padrão P4): `adicionar --prioridade`, `listar --prioridade` e o selo ao lado do título.
+diff --git a/tarefinha/armazem.py b/tarefinha/armazem.py
+index a665da2..7a7929b 100644
+--- a/tarefinha/armazem.py
++++ b/tarefinha/armazem.py
+@@ -38,10 +38,12 @@ def atualizar(caminho, tarefa):
+     gravar(caminho, [tarefa if t.id == tarefa.id else t for t in carregar(caminho)])
+ 
+ 
+-def filtrar(tarefas, etiqueta=None, concluida=None):
++def filtrar(tarefas, etiqueta=None, concluida=None, prioridade=None):
+     out = tarefas
+     if etiqueta is not None:
+         out = [t for t in out if t.etiqueta == etiqueta]
++    if prioridade is not None:
++        out = [t for t in out if t.prioridade == prioridade]
+     if concluida is not None:
+         out = [t for t in out if t.concluida == concluida]
+     return out
+diff --git a/tarefinha/cli.py b/tarefinha/cli.py
+index 070939b..5c62949 100644
+--- a/tarefinha/cli.py
++++ b/tarefinha/cli.py
+@@ -5,7 +5,7 @@ import sys
+ from datetime import datetime, time, timezone
+ 
+ from . import armazem, config, datas, exportar, relogio, render, servico
+-from .modelo import REPETICOES
++from .modelo import PRIORIDADES, REPETICOES
+ 
+ 
+ def _prazo(texto):
+@@ -30,9 +30,11 @@ def _parser():
+     a.add_argument('titulo')
+     a.add_argument('--vence')
+     a.add_argument('--etiqueta')
++    a.add_argument('--prioridade', type=int, choices=PRIORIDADES)
+     a.add_argument('--repete', choices=REPETICOES)
+     lst = sub.add_parser('listar')
+     lst.add_argument('--etiqueta')
++    lst.add_argument('--prioridade', type=int, choices=PRIORIDADES)
+     c = sub.add_parser('concluir')
+     c.add_argument('id', type=int)
+     sub.add_parser('resumo')
+@@ -46,11 +48,12 @@ def main(argv=None, saida=None):
+     args = _parser().parse_args(argv)
+     if args.comando == 'adicionar':
+         t = armazem.adicionar(args.arquivo, args.workspace, args.dono, args.titulo, vence_em=_prazo(args.vence),
+-                              etiqueta=args.etiqueta, repeticao=args.repete)
++                              etiqueta=args.etiqueta, prioridade=args.prioridade, repeticao=args.repete)
+         print(f'#{t.id} {t.titulo}', file=saida)
+     elif args.comando == 'listar':
+         agora = relogio.agora()
+-        for t in armazem.filtrar(armazem.listar(args.arquivo, args.workspace), etiqueta=args.etiqueta):
++        for t in armazem.filtrar(armazem.listar(args.arquivo, args.workspace), etiqueta=args.etiqueta,
++                                 prioridade=args.prioridade):
+             marca = 'x' if t.concluida else ' '
+             rotulo = datas.rotulo_vencimento(t.vence_em, agora)
+             print(f'[{marca}] #{t.id} {t.titulo}' + (f' ({rotulo})' if rotulo else ''), file=saida)
+diff --git a/tarefinha/modelo.py b/tarefinha/modelo.py
+index e5cd5f6..851c677 100644
+--- a/tarefinha/modelo.py
++++ b/tarefinha/modelo.py
+@@ -3,6 +3,8 @@ from dataclasses import dataclass
+ from datetime import datetime, timezone
+ 
+ REPETICOES = ('diaria', 'semanal', 'mensal')
++PRIORIDADES = (1, 2, 3, 4)
++PRIORIDADE_PADRAO = 4
+ 
+ 
+ def validar_etiqueta(etiqueta):
+@@ -15,6 +17,15 @@ def validar_etiqueta(etiqueta):
+     return etiqueta
+ 
+ 
++def validar_prioridade(prioridade):
++    """1 (highest) to 4. None means the default, 4."""
++    if prioridade is None:
++        return PRIORIDADE_PADRAO
++    if isinstance(prioridade, bool) or prioridade not in PRIORIDADES:
++        raise ValueError(f'prioridade inválida: {prioridade!r}')
++    return prioridade
++
++
+ def validar_repeticao(repeticao):
+     if repeticao is not None and repeticao not in REPETICOES:
+         raise ValueError(f'repetição inválida: {repeticao!r}')
+@@ -29,6 +40,7 @@ class Tarefa:
+     workspace: str
+     vence_em: datetime | None = None   # timezone-aware; stored in UTC
+     etiqueta: str | None = None
++    prioridade: int = PRIORIDADE_PADRAO
+     repeticao: str | None = None
+     concluida: bool = False
+ 
+@@ -36,6 +48,7 @@ class Tarefa:
+         if self.vence_em is not None and self.vence_em.tzinfo is None:
+             raise ValueError('vence_em precisa de fuso')
+         self.etiqueta = validar_etiqueta(self.etiqueta)
++        self.prioridade = validar_prioridade(self.prioridade)
+         self.repeticao = validar_repeticao(self.repeticao)
+ 
+     def para_dict(self):
+@@ -46,6 +59,7 @@ class Tarefa:
+             'workspace': self.workspace,
+             'vence_em': self.vence_em.astimezone(timezone.utc).isoformat() if self.vence_em else None,
+             'etiqueta': self.etiqueta,
++            'prioridade': self.prioridade,
+             'repeticao': self.repeticao,
+             'concluida': self.concluida,
+         }
+@@ -60,6 +74,7 @@ class Tarefa:
+             workspace=d['workspace'],
+             vence_em=datetime.fromisoformat(vence) if vence else None,
+             etiqueta=d.get('etiqueta'),
++            prioridade=d.get('prioridade'),
+             repeticao=d.get('repeticao'),
+             concluida=d.get('concluida', False),
+         )
+diff --git a/tarefinha/render.py b/tarefinha/render.py
+index ab7cd8f..f5c97b4 100644
+--- a/tarefinha/render.py
++++ b/tarefinha/render.py
+@@ -4,6 +4,7 @@ from pathlib import Path
+ from string import Template
+ 
+ from . import config, datas
++from .modelo import PRIORIDADE_PADRAO
+ 
+ PASTA = Path(__file__).resolve().parent / 'templates'
+ 
+@@ -14,10 +15,13 @@ def _modelo(nome):
+ 
+ def item(tarefa, agora):
+     etiqueta = f' <span class="etiqueta">#{escape(tarefa.etiqueta)}</span>' if tarefa.etiqueta else ''
++    prioridade = (f' <span class="prioridade p{tarefa.prioridade}">P{tarefa.prioridade}</span>'
++                  if tarefa.prioridade != PRIORIDADE_PADRAO else '')
+     return _modelo('item.html').substitute(
+         id=tarefa.id,
+         classe=' concluida' if tarefa.concluida else '',
+         titulo=escape(tarefa.titulo),
++        prioridade=prioridade,
+         etiqueta=etiqueta,
+         rotulo=escape(datas.rotulo_vencimento(tarefa.vence_em, agora)),
+     )
+diff --git a/tarefinha/servico.py b/tarefinha/servico.py
+index 9b84d49..4763193 100644
+--- a/tarefinha/servico.py
++++ b/tarefinha/servico.py
+@@ -21,4 +21,4 @@ def concluir(caminho, workspace, tarefa_id):
+         log.warning('repetição ignorada na tarefa %s', tarefa.id)
+         return None
+     return armazem.adicionar(caminho, workspace, tarefa.dono, tarefa.titulo, vence_em=vence,
+-                             etiqueta=tarefa.etiqueta, repeticao=tarefa.repeticao)
++                             etiqueta=tarefa.etiqueta, prioridade=tarefa.prioridade, repeticao=tarefa.repeticao)
+diff --git a/tarefinha/templates/item.html b/tarefinha/templates/item.html
+index 5251e02..cae1b32 100644
+--- a/tarefinha/templates/item.html
++++ b/tarefinha/templates/item.html
+@@ -1,5 +1,5 @@
+ <li class="tarefa$classe" data-id="$id">
+-  <input type="checkbox" aria-label="Concluir"> <span class="titulo">$titulo</span>$etiqueta
++  <input type="checkbox" aria-label="Concluir"> <span class="titulo">$titulo</span>$prioridade$etiqueta
+   <span class="vence">$rotulo</span>
+   <button type="button" data-acao="excluir">Delete</button>
+ </li>
+diff --git a/tests/test_armazem.py b/tests/test_armazem.py
+index fff02f3..ab9ed0a 100644
+--- a/tests/test_armazem.py
++++ b/tests/test_armazem.py
+@@ -38,6 +38,12 @@ class ArmazemTests(unittest.TestCase):
+         self.assertEqual([t.titulo for t in armazem.filtrar(tarefas, etiqueta='mercado')], ['Comprar pão'])
+         self.assertEqual(len(armazem.filtrar(tarefas, concluida=False)), 2)
+ 
++    def test_filter_by_priority(self):
++        armazem.adicionar(self.caminho, 'ws-casa', 'u1', 'Pagar o boleto', prioridade=1)
++        armazem.adicionar(self.caminho, 'ws-casa', 'u1', 'Regar as plantas')
++        tarefas = armazem.listar(self.caminho, 'ws-casa')
++        self.assertEqual([t.titulo for t in armazem.filtrar(tarefas, prioridade=1)], ['Pagar o boleto'])
++
+     def test_missing_file_is_empty(self):
+         self.assertEqual(armazem.listar(self.caminho, 'ws-casa'), [])
+ 
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index d9e8d89..ab221ca 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -36,6 +36,12 @@ class CliTests(unittest.TestCase):
+         self.assertEqual(linhas[1], ['1', 'Comprar pão', '', 'mercado', 'não'])
+         self.assertEqual(len(linhas), 3)
+ 
++    def test_priority(self):
++        self.run_cli('adicionar', 'Pagar o boleto', '--prioridade', '1')
++        self.run_cli('adicionar', 'Regar as plantas')
++        self.assertEqual([t.prioridade for t in armazem.carregar(self.caminho)], [1, 4])
++        self.assertEqual(self.run_cli('listar', '--prioridade', '1'), '[ ] #1 Pagar o boleto\n')
++
+     def test_complete(self):
+         self.run_cli('adicionar', 'Comprar pão')
+         self.assertEqual(self.run_cli('concluir', '1'), '#1 concluída\n')
+diff --git a/tests/test_modelo.py b/tests/test_modelo.py
+index 144455a..450b06d 100644
+--- a/tests/test_modelo.py
++++ b/tests/test_modelo.py
+@@ -22,6 +22,17 @@ class ModeloTests(unittest.TestCase):
+             with self.assertRaises(ValueError):
+                 Tarefa(1, 'x', 'u1', 'ws-casa', etiqueta=ruim)
+ 
++    def test_priority(self):
++        self.assertEqual(Tarefa(1, 'x', 'u1', 'ws-casa').prioridade, 4)
++        t = Tarefa(1, 'x', 'u1', 'ws-casa', prioridade=1)
++        self.assertEqual(Tarefa.de_dict(t.para_dict()).prioridade, 1)
++        self.assertEqual(Tarefa.de_dict({'id': 7, 'titulo': 'x', 'dono': 'u1', 'workspace': 'ws-casa'}).prioridade, 4)
++
++    def test_invalid_priority(self):
++        for ruim in (0, 5, True):
++            with self.assertRaises(ValueError):
++                Tarefa(1, 'x', 'u1', 'ws-casa', prioridade=ruim)
++
+     def test_invalid_repeat(self):
+         with self.assertRaises(ValueError):
+             Tarefa(1, 'x', 'u1', 'ws-casa', repeticao='anual')
+diff --git a/tests/test_render.py b/tests/test_render.py
+index db97400..cf123e7 100644
+--- a/tests/test_render.py
++++ b/tests/test_render.py
+@@ -30,6 +30,11 @@ class RenderTests(unittest.TestCase):
+     def test_title_is_escaped(self):
+         self.assertIn('&lt;revisão&gt;', render.item(tarefas()[1], AGORA))
+ 
++    def test_priority_label(self):
++        t = Tarefa(3, 'Pagar o boleto', 'u1', 'ws-casa', prioridade=1)
++        self.assertIn('<span class="prioridade p1">P1</span>', render.item(t, AGORA))
++        self.assertNotIn('P4', render.item(tarefas()[0], AGORA))
++
+     def test_done_class(self):
+         self.assertIn('class="tarefa concluida"', render.item(tarefas()[1], AGORA))
+         self.assertIn('class="tarefa"', render.item(tarefas()[0], AGORA))
+diff --git a/tests/test_repeticao.py b/tests/test_repeticao.py
+index 3e6c859..337f0f5 100644
+--- a/tests/test_repeticao.py
++++ b/tests/test_repeticao.py
+@@ -42,10 +42,10 @@ class ConcluirTests(unittest.TestCase):
+ 
+     def test_repeating_task_gets_the_next_one(self):
+         t = armazem.adicionar(self.caminho, 'ws-casa', 'u1', 'Pagar o condomínio', vence_em=brt(2026, 11, 10, 12),
+-                              etiqueta='contas', repeticao='mensal')
++                              etiqueta='contas', prioridade=2, repeticao='mensal')
+         nova = servico.concluir(self.caminho, 'ws-casa', t.id)
+         self.assertEqual(nova.vence_em, brt(2026, 12, 10, 12))
+-        self.assertEqual((nova.etiqueta, nova.repeticao, nova.concluida), ('contas', 'mensal', False))
++        self.assertEqual((nova.etiqueta, nova.prioridade, nova.repeticao, nova.concluida), ('contas', 2, 'mensal', False))
+         self.assertEqual(len(armazem.carregar(self.caminho)), 2)
+ 
+     def test_other_workspace_is_not_found(self):

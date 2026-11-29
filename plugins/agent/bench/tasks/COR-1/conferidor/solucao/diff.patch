@@ -1,0 +1,36 @@
+diff --git a/changelog.d/fix-vence-hoje.md b/changelog.d/fix-vence-hoje.md
+new file mode 100644
+index 0000000..dd53a73
+--- /dev/null
++++ b/changelog.d/fix-vence-hoje.md
+@@ -0,0 +1 @@
++- Tarefa com prazo para hoje à noite não aparece mais como "vence amanhã".
+diff --git a/tarefinha/datas.py b/tarefinha/datas.py
+index c7b3cc4..124bced 100644
+--- a/tarefinha/datas.py
++++ b/tarefinha/datas.py
+@@ -13,7 +13,7 @@ def rotulo_vencimento(vence_em, agora):
+     if vence_em is None:
+         return ''
+     hoje = agora.astimezone(config.FUSO).date()
+-    dia = vence_em.date()
++    dia = vence_em.astimezone(config.FUSO).date()
+     falta = (dia - hoje).days
+     if falta < 0:
+         return 'venceu'
+diff --git a/tests/test_datas.py b/tests/test_datas.py
+index bcec4ec..08c56db 100644
+--- a/tests/test_datas.py
++++ b/tests/test_datas.py
+@@ -22,6 +22,11 @@ class RotuloTests(unittest.TestCase):
+             with self.subTest(vence=vence):
+                 self.assertEqual(datas.rotulo_vencimento(vence.astimezone(timezone.utc), self.agora), esperado)
+ 
++    def test_late_tonight_is_still_today(self):
++        # 22:00 in Brasilia is already tomorrow in UTC, where the due date is stored
++        vence = brt(2026, 11, 29, 22).astimezone(timezone.utc)
++        self.assertEqual(datas.rotulo_vencimento(vence, self.agora), 'vence hoje')
++
+     def test_no_due_date(self):
+         self.assertEqual(datas.rotulo_vencimento(None, self.agora), '')
+ 

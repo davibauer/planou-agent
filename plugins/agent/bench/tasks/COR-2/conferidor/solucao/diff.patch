@@ -1,0 +1,45 @@
+diff --git a/changelog.d/fix-repeticao-dia-31.md b/changelog.d/fix-repeticao-dia-31.md
+new file mode 100644
+index 0000000..6a608ce
+--- /dev/null
++++ b/changelog.d/fix-repeticao-dia-31.md
+@@ -0,0 +1 @@
++- Tarefa que repete todo mês num dia que o mês seguinte não tem (como 31) agora cai no último dia do mês, em vez de sumir.
+diff --git a/tarefinha/datas.py b/tarefinha/datas.py
+index c7b3cc4..f3ff8c2 100644
+--- a/tarefinha/datas.py
++++ b/tarefinha/datas.py
+@@ -1,11 +1,15 @@
+ """Dates of the workspace: due-date labels and month arithmetic."""
++import calendar
++
+ from . import config
+ 
+ 
+ def somar_meses(dia, meses):
+-    """The same day `meses` months later (works with date and datetime)."""
++    """The same day `meses` months later (works with date and datetime). A day the target month does not have
++    becomes its last day (31/01 + 1 month = 28/02, or 29/02 in a leap year)."""
+     total = dia.month - 1 + meses
+-    return dia.replace(year=dia.year + total // 12, month=total % 12 + 1)
++    ano, mes = dia.year + total // 12, total % 12 + 1
++    return dia.replace(year=ano, month=mes, day=min(dia.day, calendar.monthrange(ano, mes)[1]))
+ 
+ 
+ def rotulo_vencimento(vence_em, agora):
+diff --git a/tests/test_datas.py b/tests/test_datas.py
+index bcec4ec..523aa7c 100644
+--- a/tests/test_datas.py
++++ b/tests/test_datas.py
+@@ -30,6 +30,11 @@ class SomarMesesTests(unittest.TestCase):
+     def test_simple(self):
+         self.assertEqual(datas.somar_meses(date(2026, 1, 15), 1), date(2026, 2, 15))
+ 
++    def test_day_missing_in_the_target_month(self):
++        self.assertEqual(datas.somar_meses(date(2027, 1, 31), 1), date(2027, 2, 28))
++        self.assertEqual(datas.somar_meses(date(2028, 1, 31), 1), date(2028, 2, 29))
++        self.assertEqual(datas.somar_meses(date(2027, 3, 31), 1), date(2027, 4, 30))
++
+     def test_year_turn(self):
+         self.assertEqual(datas.somar_meses(date(2026, 12, 10), 1), date(2027, 1, 10))
+         self.assertEqual(datas.somar_meses(date(2026, 11, 10), 14), date(2028, 1, 10))

@@ -1,0 +1,49 @@
+diff --git a/tarefinha/render.py b/tarefinha/render.py
+index ab7cd8f..c3f8e76 100644
+--- a/tarefinha/render.py
++++ b/tarefinha/render.py
+@@ -29,9 +29,9 @@ def pagina(titulo, tarefas, agora):
+ 
+ 
+ def resumo_do_dia(tarefas, agora):
+-    """Header numbers: open tasks due today (workspace calendar) and the tags in use."""
++    """Header numbers: open tasks due today (workspace calendar) and the tags in use, in alphabetical order."""
+     hoje = agora.astimezone(config.FUSO).date()
+     de_hoje = [t for t in tarefas
+                if t.vence_em and not t.concluida and t.vence_em.astimezone(config.FUSO).date() == hoje]
+-    etiquetas = list({t.etiqueta for t in tarefas if t.etiqueta})
++    etiquetas = sorted({t.etiqueta for t in tarefas if t.etiqueta})
+     return {'hoje': len(de_hoje), 'etiquetas': etiquetas}
+diff --git a/tests/test_resumo.py b/tests/test_resumo.py
+index 660dff3..08dfbf6 100644
+--- a/tests/test_resumo.py
++++ b/tests/test_resumo.py
+@@ -1,5 +1,5 @@
+ import unittest
+-from datetime import date, datetime, time, timedelta
++from datetime import datetime, time, timedelta
+ 
+ from tarefinha import config, relogio, render
+ from tarefinha.modelo import Tarefa
+@@ -7,16 +7,17 @@ from tarefinha.modelo import Tarefa
+ 
+ class ResumoTests(unittest.TestCase):
+     def test_resumo_do_dia(self):
+-        hoje = date.today()
+-        meio_dia = datetime.combine(hoje, time(12), config.FUSO)
++        # one clock for the test and the code: the workspace clock (TAREFINHA_AGORA when set), never the machine's
++        agora = relogio.agora()
++        meio_dia = datetime.combine(agora.date(), time(12), config.FUSO)
+         tarefas = [
+             Tarefa(1, 'Comprar pão', 'u1', 'ws-casa', vence_em=meio_dia, etiqueta='mercado'),
+             Tarefa(2, 'Comprar um presente', 'u1', 'ws-casa', vence_em=meio_dia + timedelta(days=3), etiqueta='compras'),
+             Tarefa(3, 'Levar o carro à revisão', 'u1', 'ws-casa', etiqueta='carro'),
+         ]
+-        r = render.resumo_do_dia(tarefas, relogio.agora())
++        r = render.resumo_do_dia(tarefas, agora)
+         self.assertEqual(r['hoje'], 1)
+-        self.assertEqual(r['etiquetas'], ['compras', 'mercado', 'carro'])
++        self.assertEqual(r['etiquetas'], ['carro', 'compras', 'mercado'])
+ 
+     def test_done_tasks_do_not_count(self):
+         agora = datetime(2026, 11, 29, 9, tzinfo=config.FUSO)

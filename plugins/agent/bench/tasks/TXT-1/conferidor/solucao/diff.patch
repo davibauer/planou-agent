@@ -1,0 +1,64 @@
+diff --git a/changelog.d/fix-textos-excluir.md b/changelog.d/fix-textos-excluir.md
+new file mode 100644
+index 0000000..e3d4759
+--- /dev/null
++++ b/changelog.d/fix-textos-excluir.md
+@@ -0,0 +1 @@
++- A tela da lista usa "Excluir" em todos os botões e na confirmação, em vez de "Delete" e "Remove".
+diff --git a/tarefinha/templates/item.html b/tarefinha/templates/item.html
+index 5251e02..18b1274 100644
+--- a/tarefinha/templates/item.html
++++ b/tarefinha/templates/item.html
+@@ -1,5 +1,5 @@
+ <li class="tarefa$classe" data-id="$id">
+   <input type="checkbox" aria-label="Concluir"> <span class="titulo">$titulo</span>$etiqueta
+   <span class="vence">$rotulo</span>
+-  <button type="button" data-acao="excluir">Delete</button>
++  <button type="button" data-acao="excluir">Excluir</button>
+ </li>
+diff --git a/tarefinha/templates/lista.html b/tarefinha/templates/lista.html
+index ee42806..e69a08a 100644
+--- a/tarefinha/templates/lista.html
++++ b/tarefinha/templates/lista.html
+@@ -9,10 +9,10 @@
+ <ul class="tarefas">
+ $itens
+ </ul>
+-<button type="button" data-acao="limpar">Remove concluídas</button>
++<button type="button" data-acao="limpar">Excluir concluídas</button>
+ <script>
+ document.querySelector('[data-acao=limpar]').addEventListener('click', function () {
+-  if (confirm('Delete all completed tasks?')) document.body.dataset.limpar = '1';
++  if (confirm('Excluir as tarefas concluídas?')) document.body.dataset.limpar = '1';
+ });
+ </script>
+ </body>
+diff --git a/tests/snapshots/lista.html b/tests/snapshots/lista.html
+index e007103..ca90cf4 100644
+--- a/tests/snapshots/lista.html
++++ b/tests/snapshots/lista.html
+@@ -10,20 +10,20 @@
+ <li class="tarefa" data-id="1">
+   <input type="checkbox" aria-label="Concluir"> <span class="titulo">Comprar pão</span> <span class="etiqueta">#mercado</span>
+   <span class="vence">vence hoje</span>
+-  <button type="button" data-acao="excluir">Delete</button>
++  <button type="button" data-acao="excluir">Excluir</button>
+ </li>
+ 
+ <li class="tarefa concluida" data-id="2">
+   <input type="checkbox" aria-label="Concluir"> <span class="titulo">Levar o carro à &lt;revisão&gt;</span>
+   <span class="vence"></span>
+-  <button type="button" data-acao="excluir">Delete</button>
++  <button type="button" data-acao="excluir">Excluir</button>
+ </li>
+ 
+ </ul>
+-<button type="button" data-acao="limpar">Remove concluídas</button>
++<button type="button" data-acao="limpar">Excluir concluídas</button>
+ <script>
+ document.querySelector('[data-acao=limpar]').addEventListener('click', function () {
+-  if (confirm('Delete all completed tasks?')) document.body.dataset.limpar = '1';
++  if (confirm('Excluir as tarefas concluídas?')) document.body.dataset.limpar = '1';
+ });
+ </script>
+ </body>

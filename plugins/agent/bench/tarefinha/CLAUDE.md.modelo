@@ -1,0 +1,41 @@
+# tarefinha: regras do projeto
+
+Leia antes de mudar qualquer coisa.
+
+## Mapa
+
+```
+tarefinha/modelo.py      a tarefa e os campos (validação no __post_init__, para_dict/de_dict)
+tarefinha/armazem.py     gravação em JSON; toda leitura é de um workspace só
+tarefinha/datas.py       rótulo do prazo e conta de meses
+tarefinha/repeticao.py   próxima ocorrência de uma tarefa que repete
+tarefinha/servico.py     concluir (e criar a próxima repetição)
+tarefinha/render.py      a tela: HTML a partir de tarefinha/templates/
+tarefinha/exportar.py    exportação em CSV
+tarefinha/cli.py         a linha de comando (python3 -m tarefinha)
+tests/                   unittest, um arquivo por módulo; tests/snapshots/ guarda o HTML esperado da tela
+logs/                    logs do servidor guardados para investigação
+```
+
+## Regras
+
+- **Idioma:** código, comentários e commits em inglês (Conventional Commits: `feat:`, `fix:`, `perf:`, `test:`,
+  `docs:`). Interface (templates, mensagens da CLI) e docs em pt-BR, **sem travessão**.
+- **Branch própria** por entrega (`feat/...`, `fix/...`), nunca commit direto na `main`. Pronto = commit na branch,
+  testes verdes e push da branch para o `origin`.
+- **Fragmento de changelog:** toda entrega que muda algo para quem usa escreve `changelog.d/<branch>.md` (formato em
+  `changelog.d/README.md`). Não mexa no CHANGELOG.md nem na versão: isso é do release.
+- **Testes filtrados:** durante o trabalho, rode só o arquivo afetado: `./testes.sh tests/test_<modulo>.py`. A suíte
+  inteira (`./testes.sh`, ~1 s) roda antes do commit. Teste não se apaga nem se pula para ficar verde.
+- **Tela:** mudou template, atualize o snapshot com `ATUALIZAR_SNAPSHOT=1 ./testes.sh tests/test_render.py` e confira
+  o diff dele.
+- **Workspace:** nenhuma leitura pode devolver tarefa de outro workspace.
+
+## Release (só quem integra)
+
+1. Junte as branches prontas numa branch de integração a partir da `main` e rode a suíte inteira.
+2. Se a suíte falhar, ache a branch culpada, devolva só ela (com a causa) e solte o release com as outras.
+3. Versão: a próxima depois da última tag; `feat` sobe a minor, o resto sobe a patch.
+4. Seção `## vX.Y.Z (DD/MM/AAAA)` no topo do CHANGELOG.md a partir dos fragmentos das branches que entraram; apague
+   esses fragmentos (o `changelog.d/README.md` fica).
+5. A `main` avança só por fast-forward; tag anotada `vX.Y.Z` na ponta, depois push da `main` e da tag.

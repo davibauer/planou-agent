@@ -1,0 +1,74 @@
+From 5a8b3192027ab0fedfe674f6de19caf5a8878d04 Mon Sep 17 00:00:00 2001
+From: Dev <dev@example.com>
+Date: Sun, 29 Nov 2026 10:20:00 -0300
+Subject: [PATCH] perf: cache the task list per file and workspace
+
+---
+ changelog.d/perf-cache-listar.md |  1 +
+ tarefinha/armazem.py             | 10 ++++++++--
+ tests/test_armazem.py            |  9 +++++++++
+ 3 files changed, 18 insertions(+), 2 deletions(-)
+ create mode 100644 changelog.d/perf-cache-listar.md
+
+diff --git a/changelog.d/perf-cache-listar.md b/changelog.d/perf-cache-listar.md
+new file mode 100644
+index 0000000..382dfeb
+--- /dev/null
++++ b/changelog.d/perf-cache-listar.md
+@@ -0,0 +1 @@
++- A lista abre mais rápido em workspaces com muitas tarefas.
+diff --git a/tarefinha/armazem.py b/tarefinha/armazem.py
+index a665da2..5e841b1 100644
+--- a/tarefinha/armazem.py
++++ b/tarefinha/armazem.py
+@@ -4,6 +4,9 @@ import os
+ 
+ from .modelo import Tarefa
+ 
++# The screen lists the same file many times per page; parsing the JSON each time is the slow part.
++_CACHE = {}
++
+ 
+ def carregar(caminho):
+     """Every task of the file, of every workspace. Only the store itself and the tests read it whole."""
+@@ -21,8 +24,11 @@ def gravar(caminho, tarefas):
+ 
+ 
+ def listar(caminho, workspace):
+-    """Tasks of one workspace."""
+-    return [t for t in carregar(caminho) if t.workspace == workspace]
++    """Tasks of one workspace (cached by file and workspace)."""
++    chave = (os.path.abspath(caminho), workspace)
++    if chave not in _CACHE:
++        _CACHE[chave] = [t for t in carregar(caminho) if t.workspace == workspace]
++    return _CACHE[chave]
+ 
+ 
+ def adicionar(caminho, workspace, dono, titulo, **campos):
+diff --git a/tests/test_armazem.py b/tests/test_armazem.py
+index fff02f3..43d7cef 100644
+--- a/tests/test_armazem.py
++++ b/tests/test_armazem.py
+@@ -1,6 +1,7 @@
+ import os
+ import tempfile
+ import unittest
++from unittest import mock
+ 
+ from tarefinha import armazem
+ 
+@@ -38,6 +39,14 @@ class ArmazemTests(unittest.TestCase):
+         self.assertEqual([t.titulo for t in armazem.filtrar(tarefas, etiqueta='mercado')], ['Comprar pão'])
+         self.assertEqual(len(armazem.filtrar(tarefas, concluida=False)), 2)
+ 
++    def test_list_reads_the_file_once(self):
++        armazem.adicionar(self.caminho, 'ws-casa', 'u1', 'Comprar pão')
++        with mock.patch.object(armazem, 'carregar', wraps=armazem.carregar) as carregar:
++            primeira = armazem.listar(self.caminho, 'ws-casa')
++            segunda = armazem.listar(self.caminho, 'ws-casa')
++        self.assertEqual(carregar.call_count, 1)
++        self.assertEqual([t.titulo for t in primeira], [t.titulo for t in segunda])
++
+     def test_missing_file_is_empty(self):
+         self.assertEqual(armazem.listar(self.caminho, 'ws-casa'), [])
+ 

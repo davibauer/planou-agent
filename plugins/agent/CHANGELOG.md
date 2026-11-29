@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.131.0 (2026-11-29)
+- Benchmark dos agentes, parte 1: o repositório de teste `tarefinha` e as 10 tarefas de referência em `bench/`, cada uma com o pedido, a rubrica, a conferência mecânica (`check.sh`), os testes ocultos e a solução de referência. O que vai ao worker avaliado fica separado do que só o conferidor lê. Ainda não roda sozinho: o harness e os gatilhos vêm depois, e o benchmark só avisa, nunca segura o canário.
+
 ## 0.130.1 (2026-11-29)
 - Integrador por `/goal` (batch-release) mais firme: um pid reaproveitado por processo de outro usuário ou um arquivo pid corrompido (0, 1, negativo ou um número grande demais para pid) não deixam mais a rodada "rodando" para sempre nem quebram o `prepare`; a pasta da rodada é comparada pelo caminho real (atalho ou link simbólico contam); dois disparos ao mesmo tempo não sobem dois integradores (trava na pasta das rodadas entre conferir e disparar), e dois `prepare` no mesmo minuto ganham cada um a sua pasta.
 - O integrador sem tela também desliga os conectores do claude.ai (`ENABLE_CLAUDEAI_MCP_SERVERS=false`) e nega Google Calendar, Docusign, Google Drive, Notion, Dropbox, Claude Docs, Figma e Postman, além dos de mensagem.
