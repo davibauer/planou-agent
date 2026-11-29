@@ -99,6 +99,9 @@ o worker de volta na mesma branch. Sessão nova com a pausa em vigor: o tick pes
    linha `Conferi: ... Não conferi: ...` com o que o worker relatou em VALIDACAO (a linha CONFERI da volta dele); ela
    aparece no Planou junto da entrega. O script faz caber em 200 caracteres sem perder o "Não conferi", não envia com
    confidencialidade `minimum` e, se o Planou recusar o campo, entrega sem ele e imprime `AVISO (planou)`: seguir.
+   **Entrega com código leva `--changes <arquivo> --repo <repositório> --head <branch>`** (`fila in_review` e `handoff`):
+   o arquivo do que mudou que o worker devolveu em O QUE MUDOU (`<caminho><TAB><frase>`); o plugin junta o diff de cada arquivo, aplica
+   os limites e a confidencialidade (README, "O que mudou na entrega"). Sem o arquivo na volta, entregar sem a opção.
    **Em revisão libera a vaga**: o Planou pode entregar a próxima tarefa enquanto esta espera, e o agente continua
    responsável por ela (acompanha a PR e atende o ajuste). Contar ao usuário em uma linha: tarefa, PR ou branch, o que
    falta dele. Com mais de uma tarefa com o agente, todo `fila ...` leva o `<PID>`.

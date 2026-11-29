@@ -35,6 +35,10 @@ PLN0054: `--role prototype` is the brief of a worker whose output never enters t
 worktree (the scratchpad), no release, the PNGs as the done criterion.
 PLN1032: the CANAL line on top (cli only, brief() stays pure): Agent(worker) or claude-api, decided by
 watch_core.api_channel from the weekly quota and the API credit, with the ready command when it is claude-api.
+PLN1182: the dev worker (not review, QA or prototype) writes the list of what changed, one "<path><TAB><sentence>" line
+per file, in the repository's common git dir (outside the versioned tree, and it outlives the worktree; `.git` is a
+file in a worktree), and returns its path; the session delivers it with `fila in_review|handoff --changes <file> --repo
+<repository> --head <branch>`, and the plugin reads each patch from the local diff (watch_core/delivery_changes.py).
 """
 import os, re, subprocess
 
@@ -85,6 +89,14 @@ HEAVY_TEXT = ('build, suite de teste e render so por `python3 {heavy} -- <comand
               'o heavy.py sempre por fora de qualquer outra trava (heavy.py -- flock -o ... <comando>); pode esperar ate '
               '30 min: rode com run_in_background ou timeout 600000; saida 75 = esperou demais, tente depois; nunca '
               'dois builds ou testes .NET em paralelo')
+CHANGES_FILE = '$(git -C <worktree> rev-parse --path-format=absolute --git-common-dir)/planou-changes/<branch com / trocada por ->.tsv'
+CHANGES_TEXT = ('antes de voltar, crie a pasta (mkdir -p "$(git -C <worktree> rev-parse --path-format=absolute '
+                '--git-common-dir)/planou-changes") e escreva ' + CHANGES_FILE + ' (fora da arvore versionada; fica mesmo '
+                'sem a worktree), '
+                'uma linha por arquivo da entrega: <caminho a partir da raiz><TAB><frase de uma linha em pt-BR, para '
+                'quem usa, ate 120 caracteres>; so conta o que esta commitado (diff origin/{base}...<branch>); devolva o '
+                'caminho absoluto em O QUE MUDOU (a sessao manda com `fila in_review|handoff --changes <arquivo> --repo '
+                '{path} --head <branch>{opt}`)')
 RELEASE_TEXT = {
     'batch': 'em lote: o worker de desenvolvimento termina numa branch pronta; suite completa, versao, tag e deploy sao '
              'so do integrador (comportamento batch-release)',
@@ -230,6 +242,9 @@ def brief(cfg, key=None, perms=None, model=None, files=None):
         if v: out.append(f'{label}: ' + '; '.join(v))
     if other: out.append(f'NAO E DESTE PAPEL ({perms["role"]}), nao fazer: ' + '; '.join(other))
     out.append('AUTONOMIA DA TAREFA: a mais restrita entre a de cima e a da tarefa do Planou')
+    if not own:
+        out.append('ARQUIVO DO QUE MUDOU: ' + CHANGES_TEXT.format(base=base, path=path,
+                                                                 opt='' if base == 'main' else f' --base origin/{base}'))
     out.append('VOLTA: ' + RETURN + ('; no RESULTADO, o veredito (aprovada | ajuste pedido) e o sha7 revisado' if review else ''))
     return out
 

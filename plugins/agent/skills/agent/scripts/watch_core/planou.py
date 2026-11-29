@@ -188,7 +188,7 @@ CLI (the agent's config is read from its own folder; without a "planou" block no
   python3 -m watch_core.planou --agent job-scout key set | status | active |
       heartbeat PHASE [--next-heavy EPOCH] [--session-id ID] |
       poll [--next-heavy EPOCH] [--poll-s 90] [--wait 50] | cursor-commit | ack-delivered | events | ack SEQ | tarefa [PID | -] |
-      fila ver | fila started|in_review|done|blocked|handoff [PID] [--pr-url URL] [--no-code] [--note TEXT|-] [--ask-first ACTION[,ACTION]] [--estimate-h H] [--remaining-h H] [--pr-checks passed|failed|running] [--self-review TEXT|-] |
+      fila ver | fila started|in_review|done|blocked|handoff [PID] [--pr-url URL] [--no-code] [--note TEXT|-] [--ask-first ACTION[,ACTION]] [--estimate-h H] [--remaining-h H] [--pr-checks passed|failed|running] [--self-review TEXT|-] [--changes ARQ [--repo DIR] [--base REF] [--head REF]] |
       fila tempo [PID] --remaining-h H [--estimate-h H] | fila refinar [PID] --note TEXT|- |
       fila worker PID --role dev|integrator --tokens N --steps N --duration-ms N --result feito|parcial|falhou [--model M] [--key K] [--phases-from ARQ] |
       fila worker-start PID [--task PID2 ...] --role dev|integrator|other --label TEXT |
@@ -287,6 +287,7 @@ from . import behavior_names
 from . import column_roles
 from . import config
 from . import deadlines as _deadlines
+from . import delivery_changes
 from . import fileio
 from . import procgroup
 
@@ -3018,8 +3019,17 @@ def discover_pr_checks(pr_url, timeout=20):
     return 'passed'
 
 
+_CHANGES_SENT = {'list': None}          # the `changes` the last progress delivered (None: the field did not go)
+
+
+def changes_sent():
+    """The `changes` list the last progress() delivered, as it went (after the confidentiality and the 256 KB cut); None
+    when the field did not go (no list, "minimum", a Planou that refused it, or a fall back to done)."""
+    return _CHANGES_SENT['list']
+
+
 def progress(state, ref=None, pr_url=None, note=None, now=None, estimate_h=None, remaining_h=None, ask_first=None,
-             resolution=None, pr_checks=None, self_review=None, no_code=False):
+             resolution=None, pr_checks=None, self_review=None, no_code=False, changes=None):
     """POST /agent/tasks/{id}/progress for a task of the agent's queue (ref: pid, task_id or source_key; empty = the only
     one). started when the work begins; in_review with the draft PR (pr_url); done concludes the task; blocked with a
     note opens a decision in "Precisa de você" (the note never goes up under "minimum"). Returns the server answer.
@@ -3050,13 +3060,22 @@ def progress(state, ref=None, pr_url=None, note=None, now=None, estimate_h=None,
 
     `self_review` (Planou PLN0542; in_review, done and handoff): what the delivery checked and did not, one line with
     "Conferi: ... Não conferi: ...". Free text, so it never goes up under "minimum". The delivery matters more than the
-    line: a Planou that refuses the field gets the same progress again without it, and an AVISO goes to stderr."""
+    line: a Planou that refuses the field gets the same progress again without it, and an AVISO goes to stderr.
+
+    `changes` (Planou PLN1181; in_review and handoff): what changed, file by file, as delivery_changes.build makes it
+    from the worker's list and the local diff. It goes only on a request sent as in_review or handoff (a done, or the
+    fall back to done, never carries it: Planou refuses it there), shaped by the level in force (delivery_changes.
+    for_level: nothing under "minimum", no patch under "title"). None sends no field (the list Planou keeps stays). A
+    Planou that refuses it gets the same delivery without it, like the self_review. changes_sent() says what went."""
+    _CHANGES_SENT['list'] = None
     pr_checks = _pr_checks(pr_checks)       # any state (Planou 0.114.1): the CI state shown on the delivery line
     ask_first = _ask_first([ask_first] if isinstance(ask_first, str) else ask_first)
     if ask_first and state != 'blocked': raise PlanouError(0, 'ask_first', '--ask-first so vale com `fila blocked`')
     if state not in PROGRESS_STATES: raise PlanouError(0, 'state', f'estado {state}: use {", ".join(PROGRESS_STATES)}')
     if self_review and state not in SELF_REVIEW_STATES:
         raise PlanouError(0, 'self_review', '--self-review so vale com `fila in_review|done|handoff`')
+    if changes and state not in delivery_changes.STATES:
+        raise PlanouError(0, 'changes', '--changes so vale com `fila in_review|handoff`')
     estimate_h, remaining_h = _hours('estimate_h', estimate_h), _hours('remaining_h', remaining_h)
     if not active(): raise PlanouError(0, 'inactive', 'Planou desligado para este agente (config, chave ou modo teste)')
     tid, entry = _queue_entry(ref)
@@ -3067,6 +3086,7 @@ def progress(state, ref=None, pr_url=None, note=None, now=None, estimate_h=None,
     local_note = note if minimum else None      # the branch of a handoff to itself stays here (keep_own_branch)
     if minimum: note = None
     review = None if minimum else _self_review(self_review)
+    changed = delivery_changes.for_level(changes, _S['confidentiality'])
     files = []
     if note: note, files = without_paths(note)       # a file the note cites goes as an attachment (PLN0052)
     if state == 'started' and _S['confidentiality'] != 'minimum':
@@ -3082,18 +3102,27 @@ def progress(state, ref=None, pr_url=None, note=None, now=None, estimate_h=None,
         if pr_checks: b['pr_checks'] = pr_checks
         if resolution and sent == 'done': b['resolution'] = resolution
         if review: b['self_review'] = review
+        if changed and sent in delivery_changes.STATES: b['changes'] = changed
         return b
 
     def send(sent):
-        nonlocal review
-        try:
-            return _call('POST', path, body(sent))
-        except PlanouError as e:
-            if not (review and _self_review_refused(e)): raise
-            review = None
-            answer = _call('POST', path, body(sent))
-            print(f'AVISO (planou): o Planou recusou o self_review ({e.status} {e.code}); a entrega foi sem ele', file=sys.stderr)
-            return answer
+        nonlocal review, changed
+        refusals = []
+        while True:
+            try:
+                answer = _call('POST', path, body(sent))
+                break
+            except PlanouError as e:
+                if changed and sent in delivery_changes.STATES and delivery_changes.refused(e):
+                    changed = None
+                    refusals.append(f'o Planou recusou o O que mudou (changes, {e.status} {e.code}); a entrega foi sem ele')
+                elif review and _self_review_refused(e):
+                    review = None
+                    refusals.append(f'o Planou recusou o self_review ({e.status} {e.code}); a entrega foi sem ele')
+                else: raise
+        for r in refusals: print(f'AVISO (planou): {r}', file=sys.stderr)
+        _CHANGES_SENT['list'] = changed if changed and sent in delivery_changes.STATES else None
+        return answer
 
     if resolution is not None and resolution not in DONE_RESOLUTIONS:
         raise PlanouError(0, 'resolution', f'--resolution: {", ".join(DONE_RESOLUTIONS)}')
@@ -5415,11 +5444,15 @@ def _fila(a, ap):
     if a.no_code and sub != 'done': ap.error('--no-code so vale com `fila done`')
     if a.self_review and sub not in SELF_REVIEW_STATES:
         ap.error('--self-review so vale com `fila in_review|done|handoff`')
+    if a.changes and sub not in delivery_changes.STATES:
+        ap.error('--changes so vale com `fila in_review|handoff`')
+    if (a.repo or a.base or a.head) and not a.changes: ap.error('--repo, --base e --head so valem com --changes')
     if a.self_review == '-' and a.note == '-':
         ap.error('--note e --self-review nao podem ler os dois da entrada padrao: passe um deles no comando')
     if sub not in PROGRESS_STATES + ('tempo',):
         ap.error('use: fila ver | fila started|in_review|done|blocked|handoff|refinar [PID] [--pr-url URL] [--note TEXTO] '
-                 '[--estimate-h H] [--remaining-h H] [--pr-checks passed|failed|running] [--self-review TEXTO] | fila tempo [PID] --remaining-h H [--estimate-h H] [--pr-checks passed|failed|running] | '
+                 '[--estimate-h H] [--remaining-h H] [--pr-checks passed|failed|running] [--self-review TEXTO] '
+                 '[--changes ARQ [--repo DIR] [--base REF] [--head REF]] | fila tempo [PID] --remaining-h H [--estimate-h H] [--pr-checks passed|failed|running] | '
                  'fila worker PID --role dev|integrator --tokens N --steps N --duration-ms N --result feito|parcial|falhou [--key K] [--phases-from ARQ] | '
                  'fila worker-start PID [--task PID2 ...] --role dev|integrator|other --label TEXTO | '
                  'fila ajuste PID --text TEXTO [--pr-url URL] [--to author|previous]')
@@ -5443,15 +5476,18 @@ def _fila(a, ap):
             print(f'AVISO (planou): {(entry or {}).get("pid") or ref} esta na {what} desta mesma instancia e nenhum worker '
                   f'NOVO de {what} foi aberto depois que ela chegou na coluna (`fila worker-start <PID> --role other`). A {what} e de um '
                   'worker novo, nunca da sessao nem do worker que entregou', file=sys.stderr)
+    changes_line = None                          # the O QUE MUDOU line, printed once the delivery went with the field
     try:
         if sub == 'tempo':
             res = update_time(ref, a.remaining_h, a.estimate_h, pr_checks=a.pr_checks)
         else:
             checks = _pr_checks(a.pr_checks) or (discover_pr_checks(a.pr_url) if a.pr_url else None)
+            changes, changes_line = _changes_cli(a) if a.changes else (None, None)
             res = progress(sub, ref, a.pr_url, note, estimate_h=a.estimate_h, remaining_h=a.remaining_h,
                            ask_first=a.ask_first, resolution=a.resolution if sub == 'done' else None, pr_checks=checks,
                            self_review=_text_arg(a.self_review) if a.self_review else None,
-                           no_code=bool(a.no_code))
+                           no_code=bool(a.no_code), changes=changes)
+            if changes: changes_line = _changes_line(changes_sent())
             if sub == 'blocked' and paused():
                 tid, entry = _queue_entry(res.get('pid') or ref)
                 pause_hold(res.get('task_id') or tid, res.get('pid') or (entry or {}).get('pid'), (entry or {}).get('title'))
@@ -5474,6 +5510,7 @@ def _fila(a, ap):
         print(f'AVISO (planou): {e.message}', file=sys.stderr)
         return 1
     print(json.dumps(res, ensure_ascii=False))
+    if changes_line: print(changes_line)
     if res.get('state') == 'handoff':
         pid, col = res.get('pid') or ref or 'a tarefa', res.get('project_state') or 'o proximo estado'
         waits = waiting_for_role(entry, res)
@@ -5500,6 +5537,32 @@ def _fila(a, ap):
         print('AVISO (planou): sem estimativa; mande --estimate-h H no started (ou `fila tempo <PID> --estimate-h H`)',
               file=sys.stderr)
     return 0
+
+
+def _changes_cli(a):
+    """(changes, the line to print once the delivery went: only the one of "minimum") of `fila in_review|handoff
+    --changes ARQ`. The delivery matters more than the list: a list that cannot be built is an AVISO and the delivery
+    goes without the field (the list Planou keeps stays). Under "minimum" git is not even run: nothing of it would go up."""
+    level = _S['confidentiality']
+    if level == 'minimum':
+        return None, 'O QUE MUDOU: nao enviado (confidencialidade minimum: nem caminho, nem frase, nem diff)'
+    try:
+        changes, warns = delivery_changes.build(a.changes, a.repo, a.base, a.head)
+    except delivery_changes.ChangesError as e:
+        print(f'AVISO (planou): {e}; a entrega vai sem o O que mudou', file=sys.stderr)
+        return None, None
+    for w in warns: print(f'AVISO (planou): O que mudou: {w}', file=sys.stderr)
+    return changes or None, None
+
+
+def _changes_line(sent):
+    """The O QUE MUDOU line of what the delivery carried (changes_sent()): None when the field did not go (the AVISO of
+    the refusal is on stderr). The count is of the list as it went: the 256 KB cut may have left patches as their size."""
+    if not sent: return None
+    sized = sum(1 for c in sent if 'patch' not in c)
+    how = ('so caminho, frase e tamanho (confidencialidade title)' if _S['confidentiality'] != 'detail'
+           else f'{sized} so com o tamanho (diff grande ou sem linhas)' if sized else 'todos com o diff')
+    return f'O QUE MUDOU: {len(sent)} arquivo(s) na entrega, {how}'
 
 
 def _worker_start_cli(tasks, a):
@@ -6398,6 +6461,11 @@ def main(argv=None):
     ap.add_argument('--pr-url', help='fila in_review: the draft PR; fila ajuste: the PR to send back (default: the task\'s)')
     ap.add_argument('--pr-checks', help='fila: CI of the PR (passed|failed|running); with --pr-url and without this, read from gh')
     ap.add_argument('--note', help="fila: note for the person (blocked: what the agent needs); '-' reads stdin")
+    ap.add_argument('--changes', help='fila in_review|handoff: what changed, a file with one "<path><TAB><sentence>" line per '
+                    'file; the patch of each path comes from `git diff <base>...HEAD` (delivery_changes)')
+    ap.add_argument('--repo', help='fila --changes: the worktree whose diff is read (default: the current folder)')
+    ap.add_argument('--base', help=f'fila --changes: the base of the diff (default: {delivery_changes.DEFAULT_BASE})')
+    ap.add_argument('--head', help='fila --changes: the tip of the diff, e.g. the branch when the worktree is gone (default: HEAD)')
     ap.add_argument('--self-review', help='fila in_review|done|handoff: one line "Conferi: ... Não conferi: ..." (cut to 200, '
                     "keeping \"Não conferi\"; not sent under minimum); '-' reads stdin")
     ap.add_argument('--ask-first', action='append', help='fila blocked: the autonomy action(s) that stopped the agent '

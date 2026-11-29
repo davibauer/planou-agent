@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.132.0 (2026-11-29)
+- A entrega leva o O que mudou do Planou: `fila in_review|handoff --changes <arquivo>` lê a lista que o worker escreveu (uma linha por arquivo, caminho e uma frase para quem usa, até 120 caracteres) e junta o diff de cada arquivo a partir do repositório (`--repo`, padrão a pasta atual), de `--base` (padrão `origin/main`) até `--head` (padrão `HEAD`; com a branch, serve depois de removida a worktree). Binário (e captura, PDF, fonte e os outros tipos que o Planou não mostra) fica de fora; caminho fora do diff fica de fora com aviso; diff grande vai só com o tamanho e entram no máximo 50 arquivos. O diff só sobe na confidencialidade `detail`; em `title` vão caminho, frase e tamanho; em `minimum` nada vai. A saída só diz que a lista foi quando ela foi de fato. O brief do worker de desenvolvimento pede o arquivo, fora da árvore versionada. A cópia do contrato /v1 do Planou foi sincronizada.
+
 ## 0.131.1 (2026-11-29)
 - Integrador por `/goal` (batch-release): o processo sem tela sobe com `--no-chrome`, porque o `--strict-mcp-config` mantinha a extensão do navegador e a rodada poderia usar o navegador real com os logins da pessoa; um `prepare` recusado nunca apaga outra rodada, e um `prepare` que perde a pasta das rodadas para outro recusado no mesmo instante tenta de novo em vez de falhar.
 

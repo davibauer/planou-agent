@@ -129,7 +129,8 @@ aparece só gera um aviso e a entrega vai sem as fases; sem tarefa ou com a aber
 duração), qualquer que seja o resultado (task-queue). Depois, contar ao usuário em até três linhas (o que ficou
 pronto, link, o que falta dele). Tarefa da fila: seguir o
 `task-queue` (`fila in_review` ou `fila blocked`), mandando a linha CONFERI em `--self-review` ao entregar (sem essa
-linha na volta, a sessão escreve a partir da VALIDAÇÃO). Rascunho que ele trouxe: seguir a regra de rascunhos do núcleo.
+linha na volta, a sessão escreve a partir da VALIDAÇÃO) e o arquivo do que mudou (linha ARQUIVO DO QUE MUDOU do
+brief) em `--changes <arquivo> --repo <repositório> --head <branch>`. Rascunho que ele trouxe: seguir a regra de rascunhos do núcleo.
 
 ## Ferramentas e ações do papel
 

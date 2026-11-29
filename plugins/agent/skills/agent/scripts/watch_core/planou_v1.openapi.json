@@ -1676,6 +1676,209 @@
         }
       }
     },
+    "/v1/agent/projects/{key}/systems": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSystemsDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agent/projects/{key}/systems/{slug}": {
+      "put": {
+        "tags": [
+          "agents"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "repos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "nullable": true
+                  },
+                  "domain_summary": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "er_mermaid": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "entities": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "fields": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "type": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "key": {
+                                "type": "string",
+                                "nullable": true
+                              }
+                            }
+                          },
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "nullable": true
+                  },
+                  "source_commit": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSystemResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSystemResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "agents"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/agent/queue": {
       "get": {
         "tags": [
@@ -2531,6 +2734,34 @@
                   "self_review": {
                     "type": "string",
                     "description": "uma linha do que foi conferido, até 200 caracteres; ausente = sem mudança; descartado com confidencialidade minimum",
+                    "nullable": true
+                  },
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "description": "caminho do arquivo no repositório, até 500 caracteres; nenhum campo aceita NUL (422)"
+                        },
+                        "summary": {
+                          "type": "string",
+                          "description": "o que mudou no arquivo, em palavras, até 120 caracteres"
+                        },
+                        "patch": {
+                          "type": "string",
+                          "description": "diff unificado do arquivo (a partir do primeiro @@); acima de 400 linhas ou 32 KB o Planou guarda só lines_total, e também quando a lista passa de 256 KB (os maiores primeiro)",
+                          "nullable": true
+                        },
+                        "lines_total": {
+                          "type": "integer",
+                          "description": "linhas do diff do arquivo, quando o patch não vem (grande demais)",
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "description": "o que mudou na entrega, arquivo por arquivo; só com state=in_review ou handoff (senão 422); até 50 arquivos e 256 KB somando path, summary e patch (acima disso os maiores patches viram só lines_total, do maior para o menor, sem recusar a chamada); ausente = sem mudança, uma lista troca a guardada e [] apaga; descartado com confidencialidade minimum",
                     "nullable": true
                   }
                 }
@@ -5290,6 +5521,209 @@
         },
         "nullable": true
       },
+      "AgentSystemDto": {
+        "required": [
+          "slug",
+          "name",
+          "source_commit",
+          "content_hash",
+          "entity_count",
+          "has_previous",
+          "updated_at",
+          "checked_at"
+        ],
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source_commit": {
+            "type": "string",
+            "nullable": true
+          },
+          "content_hash": {
+            "type": "string"
+          },
+          "entity_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "has_previous": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AgentSystemEntityRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "type": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "key": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
+      "AgentSystemFieldRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "type": {
+            "type": "string",
+            "nullable": true
+          },
+          "key": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AgentSystemRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "domain_summary": {
+            "type": "string",
+            "nullable": true
+          },
+          "er_mermaid": {
+            "type": "string",
+            "nullable": true
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "type": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "key": {
+                        "type": "string",
+                        "nullable": true
+                      }
+                    }
+                  },
+                  "nullable": true
+                }
+              }
+            },
+            "nullable": true
+          },
+          "source_commit": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AgentSystemResponse": {
+        "required": [
+          "result",
+          "slug",
+          "content_hash",
+          "has_previous"
+        ],
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "content_hash": {
+            "type": "string"
+          },
+          "has_previous": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AgentSystemsDto": {
+        "required": [
+          "project",
+          "project_id",
+          "max",
+          "systems"
+        ],
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "max": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "systems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSystemDto"
+            }
+          }
+        }
+      },
       "AgentWorkerEndRequest": {
         "type": "object",
         "properties": {
@@ -5837,6 +6271,29 @@
           "subject": {
             "type": "string",
             "default": null,
+            "nullable": true
+          }
+        }
+      },
+      "DeliveryChangeRequest": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "caminho do arquivo no repositório, até 500 caracteres; nenhum campo aceita NUL (422)"
+          },
+          "summary": {
+            "type": "string",
+            "description": "o que mudou no arquivo, em palavras, até 120 caracteres"
+          },
+          "patch": {
+            "type": "string",
+            "description": "diff unificado do arquivo (a partir do primeiro @@); acima de 400 linhas ou 32 KB o Planou guarda só lines_total, e também quando a lista passa de 256 KB (os maiores primeiro)",
+            "nullable": true
+          },
+          "lines_total": {
+            "type": "integer",
+            "description": "linhas do diff do arquivo, quando o patch não vem (grande demais)",
             "nullable": true
           }
         }
@@ -7850,6 +8307,34 @@
           "self_review": {
             "type": "string",
             "description": "uma linha do que foi conferido, até 200 caracteres; ausente = sem mudança; descartado com confidencialidade minimum",
+            "nullable": true
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "caminho do arquivo no repositório, até 500 caracteres; nenhum campo aceita NUL (422)"
+                },
+                "summary": {
+                  "type": "string",
+                  "description": "o que mudou no arquivo, em palavras, até 120 caracteres"
+                },
+                "patch": {
+                  "type": "string",
+                  "description": "diff unificado do arquivo (a partir do primeiro @@); acima de 400 linhas ou 32 KB o Planou guarda só lines_total, e também quando a lista passa de 256 KB (os maiores primeiro)",
+                  "nullable": true
+                },
+                "lines_total": {
+                  "type": "integer",
+                  "description": "linhas do diff do arquivo, quando o patch não vem (grande demais)",
+                  "nullable": true
+                }
+              }
+            },
+            "description": "o que mudou na entrega, arquivo por arquivo; só com state=in_review ou handoff (senão 422); até 50 arquivos e 256 KB somando path, summary e patch (acima disso os maiores patches viram só lines_total, do maior para o menor, sem recusar a chamada); ausente = sem mudança, uma lista troca a guardada e [] apaga; descartado com confidencialidade minimum",
             "nullable": true
           }
         }

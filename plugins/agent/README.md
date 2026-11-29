@@ -153,6 +153,21 @@ Planou (`minimum` < `title` < `detail`): a resposta do heartbeat diz a da ficha,
 `cache/planou/confidentiality.json`, nunca escreve no config e avisa uma vez (`AVISO (planou)`) quando os dois divergem.
 Um Planou antigo não responde o nível e vale só o config.
 
+O que mudou na entrega (Planou 0.193.0, PLN1182): `fila in_review|handoff <PID> --changes <arquivo> [--repo <pasta>]
+[--base <ref>] [--head <ref>]` manda a lista arquivo por arquivo. O arquivo é do worker, uma linha por arquivo,
+`<caminho><TAB><frase>` (frase de uma linha para quem usa, cortada com reticências em 120 caracteres); o brief do worker
+de desenvolvimento pede em `<git common dir>/planou-changes/<branch com / trocada por ->.tsv`, fora da árvore versionada
+e que fica mesmo depois de removida a worktree. O plugin tira o patch de cada caminho de `git diff <base>...<head> --
+<caminho>` na raiz do repositório de `--repo` (padrão: a pasta atual, `origin/main` e `HEAD`; só o que está commitado;
+`--repo <repositório> --head <branch>` serve sem a worktree), deixa de fora binário (e as extensões que o Planou
+descarta: captura, PDF, fonte, pacote...), caminho que não está no diff (com aviso) e o que passa de 50 arquivos (a
+saída diz quantos), e manda só `lines_total` quando o patch passa de 400 linhas ou 32 KB (e nos maiores, se a lista
+passar de 256 KB). Confidencialidade: o diff é conteúdo do repositório, como o corpo de um item, e só sobe em `detail`;
+em `title` vão caminho, frase e tamanho, sem patch; em `minimum` nada vai (nem o git roda). Sem `--changes` o campo não
+vai e a lista guardada no Planou fica como estava; lista que não sobra nada (ou git que falha) também não vai, com um
+`AVISO (planou)`, e a entrega segue. Um Planou que recusa o campo recebe a mesma entrega sem ele, e a linha
+`O QUE MUDOU: N arquivo(s) na entrega` só sai quando a lista foi (com a contagem do que foi, depois do corte de 256 KB).
+
 ## Instalar com um comando
 
 Num computador novo, um comando instala o plugin (e um Python portátil, se o computador não tiver o python3) e o
