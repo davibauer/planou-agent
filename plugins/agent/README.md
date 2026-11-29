@@ -646,6 +646,7 @@ Build, suíte de teste e render de qualquer agente passam por `skills/agent/scri
 
 ```bash
 python3 skills/agent/scripts/heavy.py -- dotnet test --filter X   # roda quando houver memória, um por vez
+python3 skills/agent/scripts/heavy.py --cap-only -- python3 -m unittest tests/test_x.py   # só o teto, 3G
 python3 skills/agent/scripts/heavy.py --status                    # memória, quem está com a trava, se há teto
 ```
 
@@ -659,7 +660,27 @@ python3 skills/agent/scripts/heavy.py --status                    # memória, qu
   travas em ordem trocada esperam uma pela outra até o teto.
 - Teto de memória com `systemd-run --user --scope -p MemoryMax=<--mem> -p MemorySwapMax=<--swap>`
   (`AGENT_HEAVY_MEMORY_MAX`, padrão 50% da RAM; `AGENT_HEAVY_SWAP_MAX`, padrão 512M), quando o systemd do usuário
-  delega o controlador de memória. Sem isso, roda sem teto e avisa.
+  delega o controlador de memória. Sem isso, o job ganha `RLIMIT_DATA` igual ao `--mem` (porcentagem da RAM total):
+  um Python que dispara morre com MemoryError. É por processo, não soma os filhos; `AGENT_HEAVY_RLIMIT=0` desliga.
+  Comando .NET não ganha esse limite (o runtime só respeita o teto do cgroup): sem cgroup, roda sem teto e avisa. Isso
+  vale só quando o comando mostra o `dotnet` (um argumento `dotnet`, ou `dotnet ` dentro de um `bash -c`): um script ou
+  um `make` que chama o dotnet ganha o `RLIMIT_DATA` (conferido: `dotnet --info` roda com 3G).
+- `--cap-only` (linha `TESTES FILTRADOS` do `--brief`, PLN1186): só o teto, sem trava e sem espera de memória, para
+  teste filtrado e build pequeno. Padrão `--mem` 3G (`AGENT_HEAVY_CAP_MAX`) e `--swap` 0, como a regra de memória
+  pede para build e teste; o job pesado comum continua com 50% da RAM, porque a suíte completa precisa de mais e é a
+  trava que a deixa sozinha na máquina. Morto pelo teto: saída 137 (cgroup) ou MemoryError (RLIMIT_DATA). Com
+  `--cap-only`, `--wait` e `--dotnet-shutdown` não valem (não há trava nem espera): o `heavy.py` avisa e roda o job.
+- O `--brief` já entrega os comandos com o teto: `TESTES FILTRADOS` com `heavy.py --cap-only --` quando o texto de
+  `tests.filtered` é um comando só (um `dotnet` vai pela trava com `--mem 3G --swap 0`, um .NET por vez), ou o
+  comando do teto para usar em cada um quando o texto tem vários comandos, quebra de linha ou explicação; `SUITE
+  COMPLETA` com `heavy.py -- flock -o <trava> <tests.full>`. Atribuição no começo (`FOO=1 make test`) vira
+  `heavy.py --cap-only -- env FOO=1 make test`. Comando que sobe ambiente ou servidor que fica vivo (`e2e-env.sh`,
+  `e2e.sh`, `up`, `serve`, `dev`, `start`, `watch`, `dotnet run`, `vite`) fica sem o teto, e a linha diz qual e por
+  quê: com o teto, a API, o Vite e o navegador dividiriam os 3G com o teste e ficariam presos nele depois, e um 137
+  deles não seria do teste.
+- Testes do próprio repositório: `tools/testenv.py` põe `RLIMIT_DATA` de 3G em todo processo de teste e nos
+  subprocessos (`PLUGINS_TEST_MEM_MAX`, `0` desliga), pelo `test_00_isolation.py` do `unittest discover` (CI e
+  publicador) e pelo `plugins/agent/tests/__init__.py` quando um arquivo roda sozinho pelo caminho.
 - O job ganha `oom_score_adj` 500 (`AGENT_HEAVY_OOM_ADJ`), para o OOM do kernel levar o job antes do runner. O runner
   não consegue baixar o próprio valor sem privilégio, e isso não muda o que o Claude Code decide matar.
 - Comando `dotnet`: `dotnet build-server shutdown` no fim, ainda com a trava (`--dotnet-shutdown` força,

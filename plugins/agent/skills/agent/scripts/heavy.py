@@ -6,6 +6,7 @@ agent rendered a video (6 GB + ffmpeg) and a third ran several dotnet test/MSBui
 job of every agent now goes through this wrapper:
 
   python3 heavy.py [--mem 50%] [--swap 512M] [--wait S] [--dotnet-shutdown] -- <command> [args...]
+  python3 heavy.py --cap-only [--mem 3G] [--swap 0] -- <command> [args...]
   python3 heavy.py --status
 
 1. One heavy job at a time for the user: an fcntl lock on AGENT_HEAVY_LOCK (default ~/.cache/agent/heavy.lock), held
@@ -36,6 +37,20 @@ job of every agent now goes through this wrapper:
 
 The exit code is the job's (a signal N as 128+N). AGENT_MEM_PROC (default /proc) and AGENT_HEAVY_CGROUP_ROOT (default
 /sys/fs/cgroup) are for the tests; AGENT_HEAVY_CGROUP=0 skips the ceiling; AGENT_HEAVY_SYSTEMD_RUN names systemd-run.
+
+PLN1186 (a filtered test tried by hand reached 15 GB of RSS and the harness killed another agent's runner):
+7. --cap-only: the ceiling and nothing else, for a filtered test or a small build (the brief's TESTES FILTRADOS line):
+   no lock and no memory wait (a worker never waits for a filtered test), --mem defaults to AGENT_HEAVY_CAP_MAX (3G,
+   the build/test ceiling of the memory rule) and --swap to 0. The default heavy job keeps 50% of the RAM: a full
+   suite (1173 parallel .NET tests) needs more than 3G, and it is the lock that keeps it alone on the machine.
+8. No cgroup ceiling (no systemd of the user, no memory controller delegated, AGENT_HEAVY_CGROUP=0): the job gets
+   RLIMIT_DATA = --mem instead (a percentage is of MemTotal), set in the child before exec, so a runaway Python dies
+   with MemoryError. RLIMIT_DATA counts private writable memory, not reservations (RLIMIT_AS refused threads with
+   numpy loaded). It is per process, not a total. A .NET job does not get it (the runtime and its GC need the cgroup to
+   see a limit; with none it runs without a ceiling and says so), but only when the argv shows dotnet (is_dotnet: an
+   argument named dotnet, or "dotnet " inside a `bash -c` text): a script or a make that calls dotnet gets RLIMIT_DATA
+   (checked: `dotnet --info` runs under 3G). AGENT_HEAVY_RLIMIT=0 turns the fallback off.
+   --cap-only ignores --wait and --dotnet-shutdown (no lock, no wait, no build-server shutdown) and says so.
 
 mem_state() and mem_high() are also what the runner's Stop hook (stop_guard.py) reads to tell a runner killed under
 memory pressure: high = PSI some avg10 >= AGENT_MEM_HIGH_PSI (10) or MemAvailable < AGENT_MEM_HIGH_AVAIL_MB (1024),
@@ -224,8 +239,41 @@ def is_dotnet(cmd):
     return any(os.path.basename(a) == 'dotnet' or DOTNET_RE.search(a) for a in cmd)
 
 
-def _child_setup(adj):
+SIZE_RE = re.compile(r'\s*(\d+(?:\.\d+)?)\s*([KMGT]?)\s*', re.I)
+
+
+def size_bytes(mem, total_mb=None):
+    """Bytes of a systemd size ('3G', '512M', '1024K', '4096' bytes, '50%' of MemTotal); None when it cannot tell
+    ('infinity', a percentage without MemTotal, garbage) or for 0."""
+    t = str(mem or '').strip()
+    if t.endswith('%'):
+        try: pct = float(t[:-1])
+        except ValueError: return None
+        if total_mb is None: total_mb = mem_state().get('total_mb')
+        if not total_mb: return None
+        return int(total_mb * 1024 * 1024 * pct / 100) or None
+    m = SIZE_RE.fullmatch(t)
+    if not m: return None
+    return int(float(m.group(1)) * 1024 ** ' KMGT'.index(m.group(2).upper() or ' ')) or None
+
+
+def fallback_limit(cmd, mem, why):
+    """(bytes or None, log line) when there is no cgroup ceiling: RLIMIT_DATA for any job but a .NET one."""
+    if is_dotnet(cmd): return None, f'sem teto de memoria ({why}; .NET so aceita o teto do cgroup); rodando assim mesmo'
+    if os.environ.get('AGENT_HEAVY_RLIMIT') == '0':
+        return None, f'sem teto de memoria ({why}; AGENT_HEAVY_RLIMIT=0); rodando assim mesmo'
+    limit = size_bytes(mem)
+    if not limit: return None, f'sem teto de memoria ({why}; --mem {mem} ilegivel); rodando assim mesmo'
+    return limit, f'sem teto do cgroup ({why}); teto por processo RLIMIT_DATA={mem}'
+
+
+def _child_setup(adj, data_limit=None):
     def setup():
+        if data_limit:
+            try:
+                import resource
+                resource.setrlimit(resource.RLIMIT_DATA, (data_limit, data_limit))
+            except (ImportError, ValueError, OSError): pass
         try:   # never lower than inherited (lowering needs privilege): max(adj, current)
             with open('/proc/self/oom_score_adj', 'r+') as f:
                 cur = int(f.read().strip() or 0)
@@ -238,10 +286,10 @@ def _child_setup(adj):
     return setup
 
 
-def run(argv, prefix=(), adj=500):
+def run(argv, prefix=(), adj=500, data_limit=None):
     """The job's exit code (128+N for a signal); TERM and HUP to the wrapper go to the job, INT reaches it by the group."""
     env = {**os.environ, 'AGENT_HEAVY_ACTIVE': '1'}
-    p = subprocess.Popen(list(prefix) + list(argv), env=env, preexec_fn=_child_setup(adj))
+    p = subprocess.Popen(list(prefix) + list(argv), env=env, preexec_fn=_child_setup(adj, data_limit))
     forward = lambda sig, _f: p.poll() is None and p.send_signal(sig)
     old = {s: signal.signal(s, forward) for s in (signal.SIGTERM, signal.SIGHUP)}
     old[signal.SIGINT] = signal.signal(signal.SIGINT, lambda *_: None)   # a handler, not SIG_IGN: exec resets it
@@ -264,8 +312,12 @@ def main(args=None):
         print(f'trava: {holder_text(h)} ({lock_path()})')
         print('teto: ' + ('systemd-run --user --scope' if pre else f'sem teto ({why})'))
         return 0
-    mem = os.environ.get('AGENT_HEAVY_MEMORY_MAX') or '50%'
-    swap = os.environ.get('AGENT_HEAVY_SWAP_MAX') or '512M'
+    cap_only = '--cap-only' in args[:args.index('--')] if '--' in args else '--cap-only' in args
+    if cap_only:
+        mem, swap = os.environ.get('AGENT_HEAVY_CAP_MAX') or '3G', '0'
+    else:
+        mem = os.environ.get('AGENT_HEAVY_MEMORY_MAX') or '50%'
+        swap = os.environ.get('AGENT_HEAVY_SWAP_MAX') or '512M'
     wait_s = _env_num('AGENT_HEAVY_WAIT_S', 1800.0)
     poll = _env_num('AGENT_HEAVY_POLL_S', 10.0)
     adj = _env_num('AGENT_HEAVY_OOM_ADJ', 500, int)
@@ -276,15 +328,21 @@ def main(args=None):
             v = args.pop(0)
             if a == '--mem': mem = v
             elif a == '--swap': swap = v
+            elif cap_only: log('--wait ignorado com --cap-only (sem trava nem espera)')
             else:
                 try: wait_s = float(v)
                 except ValueError: log(f'--wait precisa de segundos: {v}'); return 2
-        elif a == '--dotnet-shutdown': shutdown = True
+        elif a == '--dotnet-shutdown':
+            if cap_only: log('--dotnet-shutdown ignorado com --cap-only (sem trava, sem dotnet build-server shutdown)')
+            shutdown = True
+        elif a == '--cap-only': pass
         else:
             log(f'argumento desconhecido {a!r}. uso: heavy.py [--mem 50%] [--swap 512M] [--wait S] '
-                f'[--dotnet-shutdown] -- <comando> | heavy.py --status'); return 2
+                f'[--dotnet-shutdown] -- <comando> | heavy.py --cap-only [--mem 3G] [--swap 0] -- <comando> | '
+                f'heavy.py --status'); return 2
     cmd = args[1:]
     if not cmd: log('faltou o comando depois de --'); return 2
+    if cap_only: return capped(cmd, mem, swap, adj, log)
     if nested(): return run(cmd, (), adj)   # inside the job of the lock's holder: the outer one holds it all
     if shutdown is None: shutdown = is_dotnet(cmd) and os.environ.get('AGENT_HEAVY_DOTNET_SHUTDOWN') != '0'
     deadline = time.monotonic() + max(0.0, wait_s)
@@ -297,18 +355,27 @@ def main(args=None):
         if not ok:
             log(f'esperei {int(wait_s)} s por memoria ({describe(st)}); nao rodei. Tente de novo mais tarde.')
             return EX_TEMPFAIL
-        prefix, why = ceiling(mem, swap)
-        if why: log(f'sem teto de memoria ({why}); rodando assim mesmo')
-        rc = run(cmd, prefix, adj)
-        if rc == 137 and prefix:
-            log(f'o job foi morto (KILL): provavelmente bateu no teto de memoria (MemoryMax={mem}); '
-                f'suba com --mem ou AGENT_HEAVY_MEMORY_MAX')
+        rc = capped(cmd, mem, swap, adj, log, hint='--mem ou AGENT_HEAVY_MEMORY_MAX')
         if shutdown:
             try: subprocess.run(['dotnet', 'build-server', 'shutdown'], capture_output=True, timeout=120)
             except (OSError, subprocess.SubprocessError): log('dotnet build-server shutdown nao rodou')
         return rc
     finally:
         os.close(fd)
+
+
+def capped(cmd, mem, swap, adj, log, hint='--mem ou AGENT_HEAVY_CAP_MAX'):
+    """Runs the job under the cgroup ceiling, or RLIMIT_DATA when there is none; the job's exit code."""
+    prefix, why = ceiling(mem, swap)
+    limit = None
+    if why:
+        limit, line = fallback_limit(cmd, mem, why)
+        log(line)
+    rc = run(cmd, prefix, adj, limit)
+    if rc == 137 and prefix:
+        log(f'o job foi morto (KILL): provavelmente bateu no teto de memoria (MemoryMax={mem}); suba com {hint} '
+            f'so se o job precisa mesmo (um laco sem fim tambem chega aqui)')
+    return rc
 
 
 # ---- the runner killed under memory pressure (stop_guard.py and runner.sh) ----

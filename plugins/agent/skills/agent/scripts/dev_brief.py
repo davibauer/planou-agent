@@ -31,6 +31,12 @@ has it yet, it is cloned in ~/src/<name> and read first. A discovered repository
 role an AMBIENTE DE QA line with each environment command and where it came from.
 PLN1027: PESADO tells the worker to run builds, test suites and renders through heavy.py (absolute path: the worker
 works in another repository) and never two .NET builds or tests at once.
+PLN1186: the memory ceiling goes in the commands themselves, not in the model's memory. TESTES FILTRADOS comes ready
+with heavy.py --cap-only (3G, no swap, no lock, no wait) when the config's text is one command, or a .NET one through
+the heavy lock with --mem 3G; a compound or written-out text gets the wrapper to use for each command. SUITE COMPLETA
+goes through heavy.py (outside the flock -o, never inside it). A command that brings up an environment or a server
+that stays alive (e2e-env.sh, e2e.sh, up, serve, dev, start, watch, dotnet run, vite) is never wrapped: the brief names
+it and says it runs as it is. A leading FOO=1 becomes `env FOO=1 ...`; a newline counts as a compound text.
 PLN0054: `--role prototype` is the brief of a worker whose output never enters the repository (SCRATCH_ROLES): no
 worktree (the scratchpad), no release, the PNGs as the done criterion.
 PLN1032: the CANAL line on top (cli only, brief() stays pure): Agent(worker) or claude-api, decided by
@@ -40,7 +46,7 @@ per file, in the repository's common git dir (outside the versioned tree, and it
 file in a worktree), and returns its path; the session delivers it with `fila in_review|handoff --changes <file> --repo
 <repository> --head <branch>`, and the plugin reads each patch from the local diff (watch_core/delivery_changes.py).
 """
-import os, re, subprocess
+import os, re, shlex, subprocess
 
 import permissions, schema
 from watch_core import column_roles
@@ -97,6 +103,61 @@ CHANGES_TEXT = ('antes de voltar, crie a pasta (mkdir -p "$(git -C <worktree> re
                 'quem usa, ate 120 caracteres>; so conta o que esta commitado (diff origin/{base}...<branch>); devolva o '
                 'caminho absoluto em O QUE MUDOU (a sessao manda com `fila in_review|handoff --changes <arquivo> --repo '
                 '{path} --head <branch>{opt}`)')
+CAP_MEM = '3G'           # PLN1186: the build/test ceiling of the memory rule, for filtered tests
+COMPOUND_RE = re.compile(r';|&&|\|\||[()\n]|:\s')   # more than one command, a subshell or prose: no ready prefix
+SEGMENT_RE = re.compile(r';|&&|\|\||\n')
+ENV_RE = re.compile(r'^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+')   # FOO=1 BAR=2 cmd: heavy.py runs `env FOO=1 ... cmd`
+# a command that brings up an environment or a server that stays alive (PLN1186 review): never under the ceiling, or
+# the API, the Vite and the browser share it with the test, stay in it after the command, and their 137 is not the test's
+SERVER_SCRIPT_RE = re.compile(r'^e2e(-env)?(\.sh)?$')
+SERVER_WORDS = {'up', 'serve', 'dev', 'start', 'watch', 'preview'}
+SERVER_NOTE = ('sobe ambiente ou servidor que fica vivo (API, Vite, banco): roda como esta, sem o heavy.py, porque o '
+               'teto prenderia o servidor depois do comando e um 137 dele nao seria do teste')
+
+
+def starts_server(cmd):
+    """Whether one command (a segment of the TESTES FILTRADOS text) brings up an environment or a long-lived server."""
+    try: toks = shlex.split(cmd.replace('(', ' ').replace(')', ' '))
+    except ValueError: toks = cmd.replace('(', ' ').replace(')', ' ').split()
+    toks = [t for t in toks if not re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', t)]
+    names = [os.path.basename(t) for t in toks]
+    for i, n in enumerate(names):
+        nxt = names[i + 1] if i + 1 < len(names) else ''
+        if SERVER_SCRIPT_RE.match(n) or toks[i] in SERVER_WORDS: return True   # a word, never a path ending in dev
+        if n == 'dotnet' and nxt in ('run', 'watch'): return True
+        if n == 'vite' and (nxt in ('', 'dev', 'serve', 'preview') or nxt.startswith('-')): return True
+    return False
+
+
+def _shown(seg):
+    """The command of a segment, without the prose before a colon, a trailing comment in parentheses or a loose paren."""
+    seg = re.sub(r'^\s*[^\W\d][\w ]*:\s+', '', seg)
+    seg = re.sub(r'\s+\([^()]*\)\s*$', '', seg)
+    return seg.strip(' ()\t')
+
+
+def filtered_line(text):
+    """The TESTES FILTRADOS text with the memory ceiling in the command (PLN1186); a command that brings up an
+    environment or a server stays as it is (starts_server), and says why."""
+    if not text:
+        return (f'os do arquivo de regras, cada comando por `python3 {HEAVY} --cap-only -- <comando>`, menos o que '
+                f'{SERVER_NOTE} (e2e-env.sh, up, serve, dev)') + CAP_NOTE
+    import heavy
+    if not COMPOUND_RE.search(text):
+        if starts_server(text): return f'{text} ({SERVER_NOTE})'
+        cmd = 'env ' + text.lstrip() if ENV_RE.match(text) else text
+        return (f'python3 {HEAVY} --mem {CAP_MEM} --swap 0 -- {cmd}' if heavy.is_dotnet([text])
+                else f'python3 {HEAVY} --cap-only -- {cmd}') + CAP_NOTE
+    servers = [_shown(s) for s in SEGMENT_RE.split(text) if starts_server(s)]
+    out = (f'{text}; cada comando com teto de memoria: `python3 {HEAVY} --cap-only -- <comando>` (.NET: '
+           f'`python3 {HEAVY} --mem {CAP_MEM} --swap 0 -- <comando>`, um por vez; atribuicao no comeco, FOO=1 cmd: '
+           f'`-- env FOO=1 cmd`)')
+    if servers: out += '; menos ' + ', '.join(f'`{s}`' for s in servers) + f', que {SERVER_NOTE}'
+    return out + CAP_NOTE
+
+
+CAP_NOTE = (f' (teto de {CAP_MEM} sem swap: morto pelo teto = saida 137 ou MemoryError, o teste estourou; nunca tire o '
+            'teto de um comando que o leva nem suba o teto para um laco sem fim)')
 RELEASE_TEXT = {
     'batch': 'em lote: o worker de desenvolvimento termina numa branch pronta; suite completa, versao, tag e deploy sao '
              'so do integrador (comportamento batch-release)',
@@ -191,7 +252,7 @@ def brief(cfg, key=None, perms=None, model=None, files=None):
     if schema.is_public(cfg, repo):
         out.append('PUBLICO: sim; nenhum nome de cliente ou de pessoa, id real ou captura com dado real (o code-review reprova)')
     tests = repo.get('tests') or {}
-    out.append('TESTES FILTRADOS (so o que a mudanca afeta): ' + (tests.get('filtered') or 'os do arquivo de regras'))
+    out.append('TESTES FILTRADOS (so o que a mudanca afeta): ' + filtered_line(tests.get('filtered')))
     if (perms or {}).get('role') == schema.QA:
         import repo_discovery
         o, src = repo_discovery.qa_options(cfg, repo)
@@ -206,9 +267,10 @@ def brief(cfg, key=None, perms=None, model=None, files=None):
     if mode == 'batch' and (allowed('test.full') or allowed('deploy')):
         lock = rel.get('test_lock')
         full = tests.get('full')
-        if not lock: suite = full or 'as do arquivo de regras'
-        elif full: suite = f'flock -o {lock} {full}'
-        else: suite = f'as do arquivo de regras, sob flock -o {lock}'
+        hv = f'python3 {HEAVY} --'
+        if not lock: suite = f'{hv} {full}' if full else f'as do arquivo de regras, sob {hv}'
+        elif full: suite = f'{hv} flock -o {lock} {full}'
+        else: suite = f'as do arquivo de regras, sob {hv} flock -o {lock}'
         if allowed('test.full'): out.append('SUITE COMPLETA (so o integrador): ' + suite)
         if allowed('deploy') and (rel.get('deploy_cmd') or rel.get('deploy_lock')):
             cmd, lk = rel.get('deploy_cmd'), rel.get('deploy_lock')

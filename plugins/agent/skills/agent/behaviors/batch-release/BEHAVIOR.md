@@ -73,8 +73,9 @@ integrador, para colar no pedido ao integrador (sem o `--role`, o bloco é o do 
    `<worktrees>/release-<AAAAMMDD-HHMM>`, o bloco do `$A --brief <repo> --role batch-release`, a linha `regras (...)` do
    `$A --release-queue` e esta lista, que ele cumpre:
    - junta as branches numa branch de integração, com rebase na principal;
-   - suítes completas uma vez por release, sempre sob `flock -o <test_lock> <tests.full>` (o `-o`
-     não deixa um processo que fica vivo, como um servidor de compilação, herdar a trava); suíte verde não se repete;
+   - suítes completas uma vez por release, sempre sob `python3 <scripts>/heavy.py -- flock -o <test_lock>
+     <tests.full>` (linha `SUITE COMPLETA` do brief: teto de memória por fora, trava por dentro; o `-o` não deixa um
+     processo que fica vivo, como um servidor de compilação, herdar a trava); suíte verde não se repete;
    - e2e completo só quando `e2e_marker` não existe ou tem mais de N horas (o "e2e completo a cada" da linha de
      regras); passou, grava a data nele;
    - versão pela regra de versão da linha de regras (sem ela, a do arquivo `rules`);

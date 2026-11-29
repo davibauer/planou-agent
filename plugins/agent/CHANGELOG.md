@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.132.1 (2026-11-29)
+- Teste e build com teto de memória no próprio comando, não na memória do modelo (PLN1186): um teste que dispara morre sozinho (MemoryError ou morto pelo teto) em vez de derrubar os runners dos outros agentes. A linha `TESTES FILTRADOS` do `--brief` já vem com `heavy.py --cap-only` (3G sem swap, sem trava nem espera; um `dotnet` vai pela trava com `--mem 3G`), a `SUITE COMPLETA` com `heavy.py -- flock -o ...`, e os testes do plugin põem um limite de 3G por processo (`PLUGINS_TEST_MEM_MAX`), também num arquivo rodado sozinho.
+- `heavy.py` sem o teto do systemd do usuário passa a limitar a memória do job por processo (`RLIMIT_DATA`), menos num comando .NET, que só aceita o teto do cgroup.
+- O `--brief` deixa sem o teto o comando que sobe ambiente ou servidor que fica vivo (`e2e-env.sh`, `up`, `serve`, `dev`): ele roda como está, e a linha diz por quê. Atribuição no começo do comando (`FOO=1 make test`) vai como `env FOO=1 ...`, e o `heavy.py --cap-only` avisa quando recebe `--wait` ou `--dotnet-shutdown`, que não valem nele.
+
 ## 0.132.0 (2026-11-29)
 - A entrega leva o O que mudou do Planou: `fila in_review|handoff --changes <arquivo>` lê a lista que o worker escreveu (uma linha por arquivo, caminho e uma frase para quem usa, até 120 caracteres) e junta o diff de cada arquivo a partir do repositório (`--repo`, padrão a pasta atual), de `--base` (padrão `origin/main`) até `--head` (padrão `HEAD`; com a branch, serve depois de removida a worktree). Binário (e captura, PDF, fonte e os outros tipos que o Planou não mostra) fica de fora; caminho fora do diff fica de fora com aviso; diff grande vai só com o tamanho e entram no máximo 50 arquivos. O diff só sobe na confidencialidade `detail`; em `title` vão caminho, frase e tamanho; em `minimum` nada vai. A saída só diz que a lista foi quando ela foi de fato. O brief do worker de desenvolvimento pede o arquivo, fora da árvore versionada. A cópia do contrato /v1 do Planou foi sincronizada.
 
