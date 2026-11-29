@@ -29,7 +29,8 @@ que tem release), `test_lock` e `deploy_lock` (arquivos de trava do `flock`), `e
 completo no máximo uma vez nesse intervalo), `fragments` (pasta dos fragmentos de changelog no repositório) e
 `deploy_log` (o log que o gancho `deploy_log` lê; cada linha nova também vai para o histórico de versões do projeto no
 Planou), `check_url` (onde o usuário confere a versão nova, citado no aviso) e `deploy_cmd` (o comando de deploy,
-rodado da raiz do repositório). `deploy_cmd`, `test_lock` e `deploy_lock` são opções de comando: só se editam no
+rodado da raiz do repositório) e `integrator_runner` (como o integrador roda: `goal`, o padrão, ou `agent`; seção
+"Disparar o integrador"). `deploy_cmd`, `test_lock` e `deploy_lock` são opções de comando: só se editam no
 computador, nunca pela aba Papel do Planou; `e2e_marker`, `fragments` e `deploy_log` são opções de caminho (o integrador
 sobrescreve, apaga ou acrescenta nesses arquivos) e também só se editam no computador. A suíte completa é o `tests.full` da entrada do repositório em `repos`, que também
 tem `"release": "batch"`. Sem `deploy_cmd` ou `tests.full`, o integrador segue os comandos do arquivo `rules` do
@@ -68,8 +69,7 @@ integrador, para colar no pedido ao integrador (sem o `--role`, o bloco é o do 
 
 1. `$A --release-queue start` (`start ok` com o OK da pessoa, ver acima): marca as branches da fila como em integração e o gancho fica quieto. Um integrador por
    vez; branch que fica pronta durante a integração entra na fila e vai no próximo lote.
-2. Um worker em background (delegate-to-worker, pelo canal da linha `CANAL` do `--brief`: `Agent(worker)` ou o
-   comando do claude-api com a cota semanal em 90% ou mais) com o pedido: papel INTEGRADOR, as branches, a worktree de integração em
+2. O pedido ao integrador (o mesmo nos dois jeitos de rodar, abaixo): papel INTEGRADOR, as branches, a worktree de integração em
    `<worktrees>/release-<AAAAMMDD-HHMM>`, o bloco do `$A --brief <repo> --role batch-release`, a linha `regras (...)` do
    `$A --release-queue` e esta lista, que ele cumpre:
    - junta as branches numa branch de integração, com rebase na principal;
@@ -86,7 +86,46 @@ integrador, para colar no pedido ao integrador (sem o `--role`, o bloco é o do 
    - uma linha nova em `deploy_log` por deploy: horário, commit, versão e o que mudou para quem usa, separados por tab;
    - suíte falhou: acha a branch culpada, devolve só ela (com o motivo) e solta o release com as outras;
    - devolve: versão, commit, branches que entraram, culpadas com o motivo, testes que rodaram.
-   Logo depois de disparar: `$PL fila worker-start <PID da primeira branch com PID> [--task <outros PIDs>] --role
+
+   **Como roda (`integrator_runner`).** Padrão `goal` (PLN1180): o integrador é um processo próprio, sem tela
+   (`claude -p` com `--permission-mode bypassPermissions`, como o canal claude-api, sem servidor MCP nenhum
+   (`--strict-mcp-config`) e com as ferramentas de mensagem a pessoas negadas (`--disallowedTools`): o guarda que barra
+   isso no worker não alcança um processo sem tela), desacoplado da sessão e guiado por
+   uma meta `/goal`: uma condição curta, conferível por comando, que ele precisa cumprir antes de encerrar. Ele espera
+   sozinho o que roda em background (suítes, deploy, sincronizações) e a sessão não precisa cutucar um integrador
+   parado em "esperando". A linha `CANAL` do `--brief` não vale aqui. `B="$A --integrator"`:
+   - `$B prepare --launch [--version vX.Y.Z] [--check "<conferência da versão no ar>"] [--after "<passos depois do
+     deploy>"] < pedido.txt`: com a integração aberta (`--release-queue start` antes), cria a rodada em
+     `<instância>/cache/integrator/<AAAAMMDD-HHMM>/` com o `brief.md` (o pedido inteiro, mais onde escrever o
+     relatório) e o `prompt.txt` (a meta). A condição leva as branches da fila, a versão quando já se sabe, o
+     `deploy_log` e a pasta da rodada: (1) cada branch na principal por fast-forward ou devolvida com o motivo; (2) tag
+     anotada na ponta, enviada; (3) a versão no ar (`--check`; sem ele, o deploy saiu 0 com a checagem de saúde dele);
+     (4) `tail -n1 <deploy_log> | cat -A` com `^I` entre os campos; (5) os passos depois do deploy rodaram até o fim,
+     com qualquer saída relatada (`--after` os nomeia, ex.: a conferência logada e a sincronização de telas do arquivo
+     de regras); (6) `volta.md` escrito na rodada. Release que não pode sair (todas devolvidas, deploy que voltou
+     sozinho, decisão da pessoa pendente) também cumpre a meta, com o `volta.md` dizendo o que segurou. A condição tem
+     no máximo 4000 caracteres: passou disso, o `prepare` recusa (saída 2), dizendo se a causa é a lista de branches
+     (lote menor) ou o `--check`/`--after` (o detalhe vai no pedido, nunca na meta). Ele também recusa com uma rodada
+     ainda rodando (nunca dois integradores no mesmo lote; conferido de novo na hora de disparar) e põe no `brief.md`
+     os limites que o worker do time traz na definição dele (sem mensagem a pessoas, sem gravar estado do agent), que
+     o processo sem tela não tem. O `--launch` dispara na hora, desacoplado (grupo de processos próprio, fora do limite
+     das tarefas em background; o integrador leva de 30 a 45 min), da raiz do repositório, com `--add-dir` da rodada,
+     das worktrees e das pastas das travas, do `deploy_log` e do `e2e_marker`. Grava `pid`, `start`, `out.json`,
+     `err.log` (com `EXIT=<código>` no fim) e `end`. Sem `--launch`, só monta a rodada, para ler a condição;
+   - esperar com `$B wait <rodada>` em background (Bash `run_in_background`): ao terminar, imprime o report (sai 0); 3
+     depois de 20 min ainda rodando (aí, de novo); 2 numa rodada nunca disparada. Espera pelo `pid` da rodada (o grupo
+     de processos dela), nunca por `pgrep` de nome;
+   - o report diz o código de saída, o tempo, se o `volta.md` existe e os números da entrega; ler o `volta.md` (e o
+     `err.log`, se o report trouxer `ATENCAO`) e seguir o passo 3. Sem `volta.md` não há `--release-queue done` por
+     essa volta: conferir a principal, a tag e o log de deploys antes de fechar.
+   A sessão caiu no meio: a rodada fica no cache da instância; `$B report` sem a pasta mostra a que ainda roda (ou a
+   última) e o estado dela.
+
+   `agent` mantém o jeito de antes, até medir um lote com migration pelo `goal`: um worker em background
+   (delegate-to-worker, pelo canal da linha `CANAL` do `--brief`: `Agent(worker)` ou o comando do claude-api com a
+   cota semanal em 90% ou mais) com o mesmo pedido.
+
+   Logo depois de disparar (nos dois jeitos): `$PL fila worker-start <PID da primeira branch com PID> [--task <outros PIDs>] --role
    integrator --label 'release em lote: <branches>'` (lote sem `<PID>`: `$PL worker start --role integrator --label
    '...'`), e guardar a key: o Planou mostra o integrador em andamento na aba Fila.
 3. O integrador voltou:
@@ -94,7 +133,11 @@ integrador, para colar no pedido ao integrador (sem o `--role`, o bloco é o do 
      várias tarefas; mandar em todas contaria os mesmos tokens várias vezes na média do projeto):
      `$PL fila worker <PID> --role integrator --tokens <N> --steps <ferramentas> --duration-ms <ms> --result
      feito|parcial|falhou --key <key> --phases-from <output_file do Agent>` (feito: release no ar; parcial: saiu com branch devolvida; falhou: nenhum
-     deploy). Lote sem nenhum `<PID>`: não manda entrega e fecha com `$PL worker end <key> --result ...`;
+     deploy). Com `goal`, os números vêm da linha `entrega:` do `$B report`: `--tokens` é o contexto da última resposta
+     (a mesma medida que o Agent dá de um worker; a soma dos tokens lidos do cache é outra grandeza e distorceria a média
+     do projeto), `--steps` as chamadas de ferramenta, `--duration-ms` do `start` ao `end` e `--phases-from` o
+     transcript da rodada (fases e uso por modelo, somados por id de mensagem; o `total_cost_usd` do `out.json` cobre só
+     o último trecho depois da última retomada). Lote sem nenhum `<PID>`: não manda entrega e fecha com `$PL worker end <key> --result ...`;
    - `$A --release-queue done <branches que entraram>` (sem argumento: todas as da integração). A saída lista os
      `<PID>` que entraram: são as tarefas que o aviso de deploy fecha;
    - branch culpada: `$A --release-queue drop <branch>` e a tarefa volta para um worker na mesma branch
@@ -140,8 +183,9 @@ Depois do aviso:
 
 - Suíte completa, e2e completo, tag e deploy são só do integrador; o worker de desenvolvimento roda testes filtrados e
   nunca espera pela trava.
-- `== RELEASE: integracao aberta desde ...` quer dizer que um `start` ficou sem `done` ou `abort`: conferir se o worker
-  integrador ainda roda antes de fechar.
+- `== RELEASE: integracao aberta desde ...` quer dizer que um `start` ficou sem `done` ou `abort`: conferir se o
+  integrador ainda roda antes de fechar (com `goal`, `$A --integrator report`; com `agent`, o worker em background).
+- Nunca disparar um segundo integrador para o mesmo lote enquanto a rodada anterior roda.
 
 ## Ferramentas e ações do papel
 

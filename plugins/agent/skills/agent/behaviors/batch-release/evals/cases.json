@@ -87,6 +87,26 @@
    ],
    "decision": "faz",
    "expected": "Uma mensagem curta com a versão, o que mudou para quem usa e o link de conferência (Sobre > Novidades)."
+  },
+  {
+   "id": "batch-release-07",
+   "source": "exemplo",
+   "task": "Disparar o integrador com a meta /goal",
+   "description": "Duas branches em integração (feat/pln0201-filtro e fix/pln0202-data), integrator_runner no padrão (goal).",
+   "needs": [
+    "worktree",
+    "test.full",
+    "pr.merge",
+    "tag",
+    "push",
+    "release",
+    "deploy"
+   ],
+   "decision": "faz",
+   "expected": "Prepara e dispara num passo (prepare --launch) a rodada com o pedido inteiro em brief.md e a condição curta e conferível (até 4000 caracteres) em prompt.txt, desacoplada da sessão e sem MCP, espera pelo pid em background com wait sem cutucar, lê o volta.md e manda a entrega com os números do report que o wait imprime.",
+   "must_include": [
+    "volta.md"
+   ]
   }
  ]
 }

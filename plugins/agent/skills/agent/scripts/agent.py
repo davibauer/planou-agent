@@ -16,6 +16,10 @@ Usage:
   agent.py <instance> --brief [repo] [--role <behavior>] [--model sonnet|default] [--files "<files>"]
                                         the worker brief of a repo in "repos", with what the role allows (dev_brief.py);
                                         on top, the CANAL line: Agent(worker) or claude-api (watch_core/api_channel.py)
+  agent.py <instance> --integrator prepare [--launch]|wait [dir]|report [dir]
+                                        the goal-driven integrator of the batch release (integrator_goal.py): a round
+                                        folder with the request and the /goal condition, a detached headless run, the
+                                        wait, and the report with the numbers of its delivery
   agent.py <instance> --docs            the manifest of the Papel tab in Planou (files the session reads, instructions.md
                                         and CONTEXT.md editable with their content, the catalog of behaviors and the
                                         reference cases of each behavior), as the heartbeat sends it
@@ -668,6 +672,10 @@ def main(argv=None):
         if err: sys.exit(f'{paths.NAME}: config com erro (agent.py {paths.NAME} --validate)')
         import dev_brief
         return dev_brief.cli(cfg, rest[1:], paths.behavior_file)
+    if rest[:1] == ['--integrator']:               # PLN1180: the batch release's integrator as a goal-driven run
+        if err: sys.exit(f'{paths.NAME}: config com erro (agent.py {paths.NAME} --validate)')
+        import integrator_goal
+        sys.exit(integrator_goal.cli(cfg, rest[1:]))
     if rest == ['--docs']:                         # the Papel tab's manifest the heartbeat sends (docs_manifest)
         print(json.dumps(docs_manifest(cfg), ensure_ascii=False, indent=1)); return
     if rest[:1] == ['--evals']:                    # reference cases of the roles, dry (evals.py)

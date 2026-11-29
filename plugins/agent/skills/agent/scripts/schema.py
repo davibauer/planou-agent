@@ -123,7 +123,7 @@ behavior_name, old_behavior_names = behavior_names.behavior_name, behavior_names
 BEHAVIOR_OPTIONS = {
     'batch-release': {'repo': 'str', 'test_lock': 'command', 'deploy_lock': 'command', 'e2e_marker': 'path',
                       'e2e_every_h': 'num', 'fragments': 'path', 'deploy_log': 'path', 'check_url': 'str',
-                      'deploy_cmd': 'command'},
+                      'deploy_cmd': 'command', 'integrator_runner': 'str'},
     'daily-standup': {'language': 'str', 'closing_hour': 'int', 'speech_only': 'bool', 'tasks': 'bool'},
     'meeting-recordings': {'calendar': 'str', 'query_hours': 'int', 'push': 'strs', 'language': 'str'},
     'mobile-alerts': {'prefix': 'str', 'max_chars': 'int', 'triggers': 'strs', 'quiet': 'strs'},
@@ -162,7 +162,8 @@ TRAVEL_AGENT_KEYS = {'currency', 'pause_seconds', 'min_drop_pct', 'rise_warn_pct
                      'plan_cards'}
 REPO_STR_KEYS = ('name', 'worktrees', 'base', 'rules', 'map', 'gh_account', 'done', 'fragments')
 # options that take one of a few values: (behavior, option) -> the values
-OPTION_CHOICES = {('acceptance-testing', 'send_back'): ('ajuste', 'pessoa')}
+OPTION_CHOICES = {('acceptance-testing', 'send_back'): ('ajuste', 'pessoa'),
+                  ('batch-release', 'integrator_runner'): ('goal', 'agent')}
 # options that take free text of a given shape: (behavior, option) -> (pattern, what it looks like). meeting-recordings.language
 # goes to run.sh as ATA_LANG (whisper's short code: "pt", "en", "es"), so a locale like "pt-BR" would break the run
 OPTION_PATTERNS = {('meeting-recordings', 'language'): (re.compile(r'[a-z]{2,3}'), 'codigo curto do idioma, como pt, en ou es')}

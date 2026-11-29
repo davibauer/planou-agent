@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.130.0 (2026-11-29)
+- Release em lote: o integrador passa a rodar, por padrão, num processo próprio guiado por uma meta `/goal` (condição curta e conferível por comando, com o pedido inteiro num arquivo), desacoplado da sessão. Ele espera sozinho as suítes, o deploy e as sincronizações, e a sessão não precisa mais cutucar um integrador parado. `agent.py <instância> --integrator prepare --launch` monta a rodada e dispara, `wait` espera pelo pid e imprime o relatório e os números da entrega, e `report` sem pasta mostra a rodada que ainda roda (ou a última). O processo roda sem servidor MCP e com as ferramentas de mensagem a pessoas negadas, e nunca há dois integradores ao mesmo tempo. O jeito antigo (Agent worker) continua com `"integrator_runner": "agent"` no `behavior_config.batch-release`.
+
 ## 0.129.3 (2026-11-27)
 - Runner parado com a memória alta: o aviso só diz "por falta de memória" com prova da causa (o aviso do Claude Code "running low on memory" para o último lançamento do runner, ou o OOM do kernel com o pid dele depois que o runner subiu); um texto do próprio lançamento com "low on memory" não conta como prova; sem prova, diz "fim sem sinal" e mostra a pressão como dado. O aviso continua aparecendo nos mesmos casos (PLN1048).
 - `heavy.py` dentro de um job pesado reconhece o job pelo pid de quem tem a trava entre os seus ancestrais, não pela variável: com `env -i` não espera mais a própria trava, e `AGENT_HEAVY_ACTIVE=1` sozinha não pula a fila (PLN1048).
