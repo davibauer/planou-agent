@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.131.1 (2026-11-29)
+- Integrador por `/goal` (batch-release): o processo sem tela sobe com `--no-chrome`, porque o `--strict-mcp-config` mantinha a extensão do navegador e a rodada poderia usar o navegador real com os logins da pessoa; um `prepare` recusado nunca apaga outra rodada, e um `prepare` que perde a pasta das rodadas para outro recusado no mesmo instante tenta de novo em vez de falhar.
+
 ## 0.131.0 (2026-11-29)
 - Benchmark dos agentes, parte 1: o repositório de teste `tarefinha` e as 10 tarefas de referência em `bench/`, cada uma com o pedido, a rubrica, a conferência mecânica (`check.sh`), os testes ocultos e a solução de referência. O que vai ao worker avaliado fica separado do que só o conferidor lê. Ainda não roda sozinho: o harness e os gatilhos vêm depois, e o benchmark só avisa, nunca segura o canário.
 

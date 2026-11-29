@@ -89,13 +89,14 @@ integrador, para colar no pedido ao integrador (sem o `--role`, o bloco é o do 
 
    **Como roda (`integrator_runner`).** Padrão `goal` (PLN1180): o integrador é um processo próprio, sem tela
    (`claude -p` com `--permission-mode bypassPermissions`, como o canal claude-api, sem servidor MCP nenhum
-   (`--strict-mcp-config`, mais `ENABLE_CLAUDEAI_MCP_SERVERS=false` para os conectores do claude.ai) e com as
+   (`--strict-mcp-config`, mais `ENABLE_CLAUDEAI_MCP_SERVERS=false` para os conectores do claude.ai e `--no-chrome`,
+   porque o `--strict-mcp-config` mantém a extensão do navegador, que usaria o navegador real com os logins) e com as
    ferramentas de mensagem a pessoas negadas (`--disallowedTools`): o guarda que barra
    isso no worker não alcança um processo sem tela), desacoplado da sessão e guiado por
    uma meta `/goal`: uma condição curta, conferível por comando, que ele precisa cumprir antes de encerrar. Ele espera
    sozinho o que roda em background (suítes, deploy, sincronizações) e a sessão não precisa cutucar um integrador
    parado em "esperando". As regras de Bash na negação são barreira parcial (um padrão não cobre todo jeito de
-   escrever o comando); a barreira real é a de MCP: `--strict-mcp-config` mais a variável. A linha `CANAL` do `--brief`
+   escrever o comando); a barreira real é a de MCP: `--strict-mcp-config` mais a variável e o `--no-chrome`. A linha `CANAL` do `--brief`
    não vale aqui. `B="$A --integrator"`:
    - `$B prepare --launch [--version vX.Y.Z] [--check "<conferência da versão no ar>"] [--after "<passos depois do
      deploy>"] < pedido.txt`: com a integração aberta (`--release-queue start` antes), cria a rodada em

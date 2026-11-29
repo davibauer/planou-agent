@@ -48,6 +48,7 @@ WAIT_MAX_MIN = 20
 # The launcher writes the pid before the start, so a round it wrote always has both. A start with no pid comes from an
 # older round or one written by hand: it counts as running for this long after the start, then as ended.
 START_GRACE_S = 60
+NEW_ROUND_TRIES = 5        # new_round: tries when the rounds folder vanishes under it (a refused prepare)
 LAUNCH_LOCK = '.launch.lock'   # in the rounds folder: checking for a running round and starting one are one step
 MCP_ENV = {'ENABLE_CLAUDEAI_MCP_SERVERS': 'false'}   # the documented switch for the claude.ai connectors
 
@@ -58,10 +59,13 @@ LIMITS = ('LIMITES (os mesmos do worker do time): nunca mandar mensagem a pessoa
 
 # The headless run has no agent_type, so the guard hook's worker rules (no message to people) do not reach it. It needs
 # no MCP server: --strict-mcp-config with no --mcp-config loads none of the configured ones and MCP_ENV turns off the
-# claude.ai connectors Claude Code fetches itself. These are denied on top: the connectors that reach people or their
+# claude.ai connectors Claude Code fetches itself. --no-chrome: the CLI merges the browser extension's MCP config into
+# the dynamic one and --strict-mcp-config keeps it, so with the extension on by default the run would drive the
+# person's real browser, signed in. These are denied on top: the connectors that reach people or their
 # records and the Bash calls the guard counts as a message (a partial barrier: a pattern never covers every spelling of
 # a command; the real one is the MCP cut). One argv element: --disallowedTools takes a list. The connector names follow
-# the account's connectors, so this list is never complete (the barrier is --strict-mcp-config plus MCP_ENV); the
+# the account's connectors, so this list is never complete (the barrier is --strict-mcp-config plus MCP_ENV
+# and --no-chrome); the
 # read-only ones (Booking_com, Expedia) stay off it.
 DENY_TOOLS = ('mcp__claude_ai_Slack', 'mcp__claude_ai_Gmail', 'mcp__claude_ai_Google_Chat',
               'mcp__claude_ai_Microsoft_Teams', 'mcp__claude_ai_Outlook',
@@ -172,13 +176,18 @@ def new_round(now=None):
     """Creates and returns a new round folder; two prepares in the same minute each get their own (-2, -3...)."""
     stamp = (now or datetime.now()).strftime('%Y%m%d-%H%M')
     base = os.path.join(rounds_dir(), stamp)
-    d, n = base, 2
+    d, n, gone = base, 2, 0
     while True:
         try:
             os.makedirs(d)
             return d
         except FileExistsError:
             d, n = f'{base}-{n}', n + 1
+        except FileNotFoundError:
+            # a refused prepare removed the empty rounds folder between makedirs creating it and the round's mkdir;
+            # bounded, because a parent that never stays (a dangling symlink) would loop forever
+            gone += 1
+            if gone >= NEW_ROUND_TRIES: raise
 
 
 def _refuse_if_busy():
@@ -223,7 +232,7 @@ def command(cfg, d, binary):
     repo = repo_of(cfg)
     dirs = [x for p in add_dirs(cfg, repo, d) for x in ('--add-dir', p)]
     return [binary, '-p', '--permission-mode', 'bypassPermissions', '--output-format', 'json', '--strict-mcp-config',
-            '--disallowedTools', ','.join(DENY_TOOLS), *dirs]
+            '--no-chrome', '--disallowedTools', ','.join(DENY_TOOLS), *dirs]
 
 
 def find_bin(arg=None):
