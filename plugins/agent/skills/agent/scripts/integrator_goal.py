@@ -34,7 +34,7 @@ CLI (agent.py <instance> --integrator ...):
       (the run's transcript: phases and usage per model, summed by message id). Exit 3 while it still runs. Without
       DIR, the round still running or else the last one (to check before `--release-queue abort`)
 """
-import argparse, glob, json, os, re, shlex, shutil, subprocess, sys, time
+import argparse, fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, time
 from datetime import datetime
 
 import paths
@@ -45,7 +45,11 @@ RUNNERS = ('goal', 'agent')
 BIN_ENV = 'AGENT_CLAUDE_BIN'
 WAIT_EVERY_S = 30
 WAIT_MAX_MIN = 20
-START_GRACE_S = 60       # a start with no pid after this long: the launcher died between its two writes
+# The launcher writes the pid before the start, so a round it wrote always has both. A start with no pid comes from an
+# older round or one written by hand: it counts as running for this long after the start, then as ended.
+START_GRACE_S = 60
+LAUNCH_LOCK = '.launch.lock'   # in the rounds folder: checking for a running round and starting one are one step
+MCP_ENV = {'ENABLE_CLAUDEAI_MCP_SERVERS': 'false'}   # the documented switch for the claude.ai connectors
 
 # the limits an Agent(worker) gets from its own definition (shared/agents/worker.md); a headless run has no such file
 LIMITS = ('LIMITES (os mesmos do worker do time): nunca mandar mensagem a pessoas (Slack, Teams, Google Chat, e-mail): '
@@ -53,10 +57,17 @@ LIMITS = ('LIMITES (os mesmos do worker do time): nunca mandar mensagem a pessoa
           'Planou ou do Notion): vai como ESTADO SUGERIDO no volta.md; sem atribuicao em commit, PR ou codigo.')
 
 # The headless run has no agent_type, so the guard hook's worker rules (no message to people) do not reach it. It needs
-# no MCP server (--strict-mcp-config with no --mcp-config loads none) and these are denied on top: the messaging
-# connectors and the Bash calls the guard counts as a message. One argv element: --disallowedTools takes a list.
+# no MCP server: --strict-mcp-config with no --mcp-config loads none of the configured ones and MCP_ENV turns off the
+# claude.ai connectors Claude Code fetches itself. These are denied on top: the connectors that reach people or their
+# records and the Bash calls the guard counts as a message (a partial barrier: a pattern never covers every spelling of
+# a command; the real one is the MCP cut). One argv element: --disallowedTools takes a list. The connector names follow
+# the account's connectors, so this list is never complete (the barrier is --strict-mcp-config plus MCP_ENV); the
+# read-only ones (Booking_com, Expedia) stay off it.
 DENY_TOOLS = ('mcp__claude_ai_Slack', 'mcp__claude_ai_Gmail', 'mcp__claude_ai_Google_Chat',
               'mcp__claude_ai_Microsoft_Teams', 'mcp__claude_ai_Outlook',
+              'mcp__claude_ai_Google_Calendar', 'mcp__claude_ai_Docusign', 'mcp__claude_ai_Google_Drive',
+              'mcp__claude_ai_Notion', 'mcp__claude_ai_Dropbox', 'mcp__claude_ai_Claude_Docs',
+              'mcp__claude_ai_Figma', 'mcp__claude_ai_Postman',
               'Bash(*slack.com/api/chat.*)', 'Bash(*hooks.slack.com*)', 'Bash(*chat.googleapis.com*)',
               'Bash(*graph.microsoft.com*sendMail*)', 'Bash(*graph.microsoft.com*/chats*)',
               'Bash(*teams_pull.py*send*)', 'Bash(*teams_pull.py*reply*)',
@@ -158,12 +169,16 @@ def rounds_dir():
 
 
 def new_round(now=None):
+    """Creates and returns a new round folder; two prepares in the same minute each get their own (-2, -3...)."""
     stamp = (now or datetime.now()).strftime('%Y%m%d-%H%M')
     base = os.path.join(rounds_dir(), stamp)
     d, n = base, 2
-    while os.path.exists(d):
-        d, n = f'{base}-{n}', n + 1
-    return d
+    while True:
+        try:
+            os.makedirs(d)
+            return d
+        except FileExistsError:
+            d, n = f'{base}-{n}', n + 1
 
 
 def _refuse_if_busy():
@@ -183,14 +198,19 @@ def prepare(cfg, request, version=None, check=None, after=None, now=None):
     _refuse_if_busy()
     if version and not re.fullmatch(r'v?\d+\.\d+\.\d+', version): raise SystemExit(f'--version: {version!r} (vX.Y.Z)')
     d = new_round(now)
-    goal = condition(d, repo, branches, version, options(cfg).get('deploy_log'), check, after)
-    if len(goal) > GOAL_MAX:
-        listed = len(', '.join(branches))
-        fix = (f'a lista de branches do lote tem {listed}: integre um lote menor (--release-queue abort e start de novo '
-               'com menos branches prontas)' if listed > max(len(check or ''), len(after or ''))
-               else 'encurte --check/--after; o resto vai no pedido')
-        raise SystemExit(f'condicao com {len(goal)} caracteres (maximo {GOAL_MAX}): {fix}')
-    os.makedirs(d)
+    try:
+        goal = condition(d, repo, branches, version, options(cfg).get('deploy_log'), check, after)
+        if len(goal) > GOAL_MAX:
+            listed = len(', '.join(branches))
+            fix = (f'a lista de branches do lote tem {listed}: integre um lote menor (--release-queue abort e start de '
+                   'novo com menos branches prontas)' if listed > max(len(check or ''), len(after or ''))
+                   else 'encurte --check/--after; o resto vai no pedido')
+            raise SystemExit(f'condicao com {len(goal)} caracteres (maximo {GOAL_MAX}): {fix}')
+    except BaseException:
+        for x in (d, rounds_dir()):       # still empty: a refused round leaves no folder (rounds_dir only when empty)
+            try: os.rmdir(x)
+            except OSError: pass
+        raise
     with open(os.path.join(d, 'brief.md'), 'w', encoding='utf-8') as f:
         f.write(request.rstrip() + f'\n\n{LIMITS}\n\nVOLTA EM ARQUIVO: antes de encerrar, escreva o relatorio final (o formato VOLTA '
                                    f'deste pedido) em {d}/volta.md; a sessao le so esse arquivo e o JSON da rodada.\n')
@@ -221,21 +241,25 @@ def _check_round(d):
 
 
 def launch(cfg, d, binary=None):
-    """Starts the run detached; returns its pid. Refuses a round already started and any round still running."""
+    """Starts the run detached; returns its pid. Refuses a round already started and any round still running. The
+    check and the start hold the rounds folder's lock, so two launchers at once never both start one."""
     d = _check_round(d)
-    if any(os.path.exists(os.path.join(d, f)) for f in ('start', 'pid')):
-        raise SystemExit(f'{d}: rodada ja disparada (report)')
-    _refuse_if_busy()                     # checked again at launch time, not only when the round was prepared
     repo = repo_of(cfg)
     cmd = command(cfg, d, find_bin(binary))
-    try:
-        p = subprocess.Popen(['nohup', 'bash', '-c', SCRIPT, '_', d, os.path.expanduser(repo['path']), *cmd],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True, close_fds=True)
-    except OSError as e:
-        raise SystemExit(f'nao disparou: {e}')
-    with open(os.path.join(d, 'pid'), 'w') as f: f.write(f'{p.pid}\n')    # pid first: a start alone never got one
-    with open(os.path.join(d, 'start'), 'w') as f: f.write(f'{int(time.time())}\n')
+    os.makedirs(rounds_dir(), exist_ok=True)
+    with open(os.path.join(rounds_dir(), LAUNCH_LOCK), 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)              # released when the file closes; close_fds keeps it from the run
+        if any(os.path.exists(os.path.join(d, f)) for f in ('start', 'pid')):
+            raise SystemExit(f'{d}: rodada ja disparada (report)')
+        _refuse_if_busy()                 # checked again at launch time, not only when the round was prepared
+        try:
+            p = subprocess.Popen(['nohup', 'bash', '-c', SCRIPT, '_', d, os.path.expanduser(repo['path']), *cmd],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True, close_fds=True, env={**os.environ, **MCP_ENV})
+        except OSError as e:
+            raise SystemExit(f'nao disparou: {e}')
+        with open(os.path.join(d, 'pid'), 'w') as f: f.write(f'{p.pid}\n')    # pid first: a start alone never got one
+        with open(os.path.join(d, 'start'), 'w') as f: f.write(f'{int(time.time())}\n')
     return p.pid
 
 
@@ -264,29 +288,44 @@ def _proc(n):
         return None
 
 
+def _mine(n):
+    try: return os.stat(f'/proc/{n}').st_uid == os.getuid()
+    except OSError: return False
+
+
+def _real(x):
+    return os.path.realpath(os.fsdecode(x))
+
+
 def alive(pid, d):
     """Whether the round in `d`, started as the group leader `pid`, still runs.
     The leader alive: it must be this round's shell, with the round folder as one of its argv elements (a reused pid
-    has another command line). The leader gone or a zombie: the CLI may outlive its shell, so any live process still in
-    the group counts (the kernel does not hand out a pid that is still a process group id). The members are not matched
-    by argv: the CLI renames its process title. Without a readable /proc, os.killpg on the group answers alone."""
-    if not pid: return False
+    has another command line), both sides compared by realpath. The leader gone or a zombie: the CLI may outlive its
+    shell, so any live process of this user still in the group counts (the kernel does not hand out a pid that is still
+    a process group id). The members are not matched by argv: the CLI renames its process title. A group of another
+    user (os.killpg says PermissionError) is checked by /proc the same way. A pid of 1 or less or too big for a pid (a
+    corrupted pid file) is never a round. Without a readable /proc, os.killpg on the group answers alone (EPERM: not
+    ours)."""
+    if not isinstance(pid, int) or pid <= 1: return False
+    denied = False
     try: os.killpg(pid, 0)
     except ProcessLookupError: return False
-    except PermissionError: return True
-    if not os.path.isdir('/proc/self'): return True
+    except PermissionError: denied = True
+    except (OSError, OverflowError): return False   # EINVAL, or a number past what pid_t holds
+    if not os.path.isdir('/proc/self'): return not denied   # EPERM: no member is ours, so not this round
     leader = _proc(pid)
     if leader and leader[0] != 'Z':
         try:
             with open(f'/proc/{pid}/cmdline', 'rb') as f: argv = f.read().split(b'\0')
         except OSError:
-            return True
-        return leader[1] == pid and os.fsencode(d) in argv
+            return not denied
+        want = _real(d)
+        return leader[1] == pid and any(a.startswith(b'/') and _real(a) == want for a in argv)
     try: procs = os.listdir('/proc')
-    except OSError: return True
+    except OSError: return not denied
     for n in procs:
         p = _proc(n) if n.isdigit() else None
-        if p and p[1] == pid and p[0] != 'Z': return True
+        if p and p[1] == pid and p[0] != 'Z' and _mine(n): return True
     return False
 
 
