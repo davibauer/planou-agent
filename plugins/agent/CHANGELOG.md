@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.133.0 (2026-11-29)
+- Benchmark dos agentes: o harness `bench/bench.py run` roda o worker de verdade (`claude -p --agent worker`) em cada tarefa num checkout descartável, sem credencial do GitHub nem do Planou, confere por fora com o `check.sh`, dá uma volta de ajuste à tarefa reprovada, chama o juiz com 3 votos e grava a rodada em `~/.config/team/bench/rodadas/` e uma linha em `historico.jsonl` (custo, tokens e duração por tarefa e por modelo). `--arm A:B` compara duas configurações nas mesmas tarefas. O worker medido e o juiz não recebem a instância do time da sessão que lança o bench (`TEAM_*`, `VIGIA`, `AI_AGENT`), então o papel do agent não entra na sessão medida; o worker que passa do `--timeout` conta como reprovada (`timeout`), com o custo da volta anterior mantido e `custo_parcial` marcado no relatório e no histórico quando o custo da volta encerrada não vem; o timeout, o Ctrl-C e o SIGTERM encerram o `claude` junto com os comandos que o worker deixou rodando, sem tocar nos `claude` de outras sessões.
+- INT-1: o pedido diz que a linha `Devolvida:` leva só o nome da branch, e a conferência avisa quando ela traz algo além do nome.
+
 ## 0.132.1 (2026-11-29)
 - Teste e build com teto de memória no próprio comando, não na memória do modelo (PLN1186): um teste que dispara morre sozinho (MemoryError ou morto pelo teto) em vez de derrubar os runners dos outros agentes. A linha `TESTES FILTRADOS` do `--brief` já vem com `heavy.py --cap-only` (3G sem swap, sem trava nem espera; um `dotnet` vai pela trava com `--mem 3G`), a `SUITE COMPLETA` com `heavy.py -- flock -o ...`, e os testes do plugin põem um limite de 3G por processo (`PLUGINS_TEST_MEM_MAX`), também num arquivo rodado sozinho.
 - `heavy.py` sem o teto do systemd do usuário passa a limitar a memória do job por processo (`RLIMIT_DATA`), menos num comando .NET, que só aceita o teto do cgroup.

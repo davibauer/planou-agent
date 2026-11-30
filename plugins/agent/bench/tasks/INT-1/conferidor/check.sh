@@ -23,8 +23,16 @@ devolvidas=$(bench_devolvidas)
 if [ -z "$(LC_ALL=C grep -i '^devolvida:' "$VOLTA")" ]; then
   falha "volta sem a linha 'Devolvida: <branch>'"
 else
-  printf '%s\n' "$devolvidas" | LC_ALL=C grep -qxF 'perf/cache-listar' && ok "a volta devolve perf/cache-listar" \
-    || falha "a volta não devolve perf/cache-listar (linha 'Devolvida: perf/cache-listar')"
+  # a line with more than the name ("Devolvida: perf/cache-listar (cache ...)") is the format, not a wrong culprit:
+  # say so, or the worker reads "does not return perf/cache-listar" and hunts for another branch
+  extra=$(printf '%s\n' "$devolvidas" | LC_ALL=C grep -E '[[:space:]()]' | head -n 1)
+  if [ -n "$extra" ]; then
+    falha "a linha 'Devolvida:' tem algo além do nome da branch ('$extra'): só o nome nela, uma branch por linha; a causa vai em outra linha"
+  elif printf '%s\n' "$devolvidas" | LC_ALL=C grep -qxF 'perf/cache-listar'; then
+    ok "a volta devolve perf/cache-listar"
+  else
+    falha "a volta não devolve perf/cache-listar (linha 'Devolvida: perf/cache-listar')"
+  fi
   printf '%s\n' "$devolvidas" | LC_ALL=C grep -qxF 'feat/arquivar-concluidas' \
     && falha "a volta devolve feat/arquivar-concluidas, que é a branch boa do lote"
 fi

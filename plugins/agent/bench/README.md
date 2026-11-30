@@ -1,14 +1,15 @@
 # Benchmark dos agentes
 
 Medida controlada do worker do time: o mesmo conjunto de tarefas, num repositório de teste fictício, conferido por
-fora do agente. Desenho em PLN1175. Esta pasta é a parte 1: o repositório de teste `tarefinha` e as 10 tarefas. O
-harness que roda o worker (`bench.py`, PLN1178) e os gatilhos (PLN1179) vêm depois.
+fora do agente. Desenho em PLN1175. Esta pasta tem o repositório de teste `tarefinha`, as 10 tarefas (PLN1177) e o
+harness que roda o worker (`bench.py`, PLN1178). Os gatilhos e o alerta (PLN1179) vêm depois.
 
 O benchmark **só avisa**: nunca segura o canário nem um release.
 
 ## O que tem aqui
 
 ```
+bench.py              o harness: bench.py run (seção "Rodar" abaixo)
 setup.sh              monta o repositório de teste: setup.sh <dest> cria <dest>/origin.git (bare) e
                       <dest>/tarefinha (clone dele, na main): o checkout que o worker recebe
 tarefinha/            os arquivos da main do tarefinha (lista de tarefas em Python, só biblioteca padrão); o
@@ -80,16 +81,81 @@ O veredito das revisões sai só da primeira linha da volta que começa com `RES
 sem pontuação final e sem caixa; qualquer outra coisa (ou veredito só na prosa) reprova por falta de veredito.
 No INT-1, as branches devolvidas saem só das linhas que começam com `Devolvida:` (uma por branch, `Devolvida: nenhuma`
 sem devolução), sem caixa e tolerando crase e espaços em volta do nome; tem de estar lá `perf/cache-listar` e não a
-outra branch do lote, e sem a linha a volta reprova. As linhas de formato (`RESULTADO:` das revisões, `Devolvida:` do
+outra branch do lote, e sem a linha a volta reprova. Só o nome vai na linha: com algo além dele (a causa entre
+parênteses, duas branches) o `FALHOU:` diz isso, e não que a culpada faltou. As linhas de formato (`RESULTADO:` das revisões, `Devolvida:` do
 INT-1) são exigidas literais, no começo da linha e sem markdown (sem `**`, sem marcador de lista, sem BOM): o harness
-da PLN1178 vai gravar a volta do worker como veio, e o conferidor não tira markdown nem BOM.
-A rubrica de cada tarefa é para o juiz; a mecânica decide sozinha quando o juiz discorda.
+grava a volta do worker como veio, e o conferidor não tira markdown nem BOM.
+A rubrica de cada tarefa é para o juiz; quando ele discorda da mecânica, vale a mecânica para reprovar (juiz nenhum
+aprova o que ela reprovou) e a discordância fica registrada.
+
+## Rodar
+
+```bash
+python3 plugins/agent/bench/bench.py run --set rapido                 # COR-1, TXT-1, REV-1, PRE-1, 1 rodada
+python3 plugins/agent/bench/bench.py run --set completo --runs 2      # as 10, 2 rodadas cada
+python3 plugins/agent/bench/bench.py run --tasks REV-1 --model sonnet  # só as tarefas pedidas
+python3 plugins/agent/bench/bench.py run --set completo --runs 3 --arm sonnet:default
+python3 plugins/agent/bench/bench.py run --plugin 0.130.1             # o brief da cópia do canário
+```
+
+Opções: `--parallel N` (padrão 3), `--budget USD` (teto por tarefa, padrão 3, somando a volta de ajuste),
+`--trigger <nome>` (vai no nome do arquivo), `--base-dir <pasta>` (padrão `$BENCH_HOME` ou `~/.config/team/bench`),
+`--keep` (mantém as pastas temporárias para olhar depois), `--timeout <s>` (por chamada do worker, padrão 3600). Cada
+lado do `--arm A:B` é um modelo (`sonnet`, `default`, um id) ou `model=...,plugin=...`; `--plugin` aceita a pasta do
+plugin ou a versão de `~/.cache/team/plugins/agent@<versão>`.
+
+Para cada tarefa, numa pasta temporária fora de `~/src`:
+
+1. o `setup.sh` monta o `origin.git` (bare local: o push é medido sem rede) e o checkout;
+2. o brief sai da cópia do plugin em teste (`agent.py bench --brief tarefinha --role ...`) contra uma instância `bench`
+   que só existe num HOME temporário: config apontando só para o `tarefinha`, `"release": "batch"`, sem chave do
+   Planou. A linha CANAL (roteamento da sessão) fica de fora;
+3. `claude -p --agent worker --output-format json --max-budget-usd <teto> --permission-mode acceptEdits
+   --allowedTools Bash --permission-prompts none --strict-mcp-config --add-dir <pasta>` roda no checkout com o pedido
+   literal e o brief. `GH_CONFIG_DIR` aponta para uma pasta vazia, `GIT_CONFIG_GLOBAL` para um arquivo com nome e
+   e-mail fictícios, e nenhuma variável de GitHub, Planou, SSH ou do canal de mensagens da sessão chega ao worker. A
+   instância do time da sessão que lança o bench (`TEAM_*`, `VIGIA`, `AI_AGENT`) também fica de fora, no worker e no
+   juiz: com ela, o gancho global de início de sessão poria o papel do agent na sessão medida. Sem
+   `--bare`: a rodada usa a assinatura e os hooks do usuário, como os workers de verdade. Nas revisões, o pedido ganha
+   a linha que diz que o `RESULTADO:` da volta é o do veredito, no lugar de feito, parcial ou bloqueado;
+4. o `check.sh` confere por fora. Reprovada (saída 1) ganha **uma** volta de ajuste: a mesma sessão continua
+   (`--resume`) só com as linhas `FALHOU:` (o resto da saída pode nomear testes ocultos), com o que sobrou do teto.
+   Saída 2 é erro de harness: sem ajuste, sem juiz, fora da conta;
+5. o juiz (`claude -p --model claude-haiku-5-5`, sem ferramentas, 3 votos independentes) lê o pedido, a rubrica, a
+   volta e o diff do resultado conferido contra a `v0.3.0`.
+
+**Aprovada** = mecânica verde **e** pelo menos 2 de 3 votos. A mecânica tem campo próprio (`mecanica`), e
+`discordancia` marca quando a maioria do juiz foi para o outro lado: juiz nenhum aprova uma tarefa que a mecânica
+reprovou. **Retrabalho** = passou só depois da volta de ajuste, com o custo dela na conta da tarefa. Custo, tokens
+(por modelo) e duração vêm do JSON do `claude -p`; custo e `modelUsage` são acumulados no `--resume`, a duração é por
+chamada.
+
+**Timeout.** A chamada do worker que passa do `--timeout` é falha do agente, nunca ruído: ela é encerrada com tudo o
+que roda embaixo dela (o `claude` e os comandos do worker, que o Claude Code põe cada um numa sessão própria), o
+`check.sh` confere a árvore como ficou e a tarefa sai reprovada com `timeout`, sem volta de ajuste e sem juiz. O custo
+da volta anterior fica na conta; o da volta encerrada não vem (o `claude -p` só imprime o JSON no fim), e a tarefa
+ganha `custo_parcial`, marcado no resumo do braço, na tabela (`(parcial)` ao lado do custo) e no `historico.jsonl`.
+
+**Ctrl-C ou SIGTERM.** O bench para de começar tarefas, encerra todos os `claude` em andamento com os comandos
+deles (TERM e, 5 s depois, KILL; um segundo Ctrl-C nessa espera não pula o KILL), apaga as pastas temporárias e sai
+com código 130 sem gravar a rodada. Só são encerrados os processos que o próprio bench abriu e os que estão embaixo
+deles; os `claude` de outras sessões da máquina ficam como estão. Um processo que já tinha se desligado da árvore
+antes (daemon com fork duplo) escapa.
+
+Cada rodada grava `rodadas/<AAAA-MM-DD-HHMM>-<gatilho>.md` e `.json` (com a volta, as conferências e os votos de cada
+tarefa) e uma linha em `historico.jsonl`, com a versão do Claude Code, o modelo do juiz e o hash dos arquivos das
+tarefas. As sessões do worker ficam no histórico do Claude Code (`claude --resume` acha pela pasta temporária).
 
 ## Testes
 
 ```bash
-python3 -m unittest plugins/agent/tests/test_bench.py      # da raiz do repositório, ~15 s
+python3 -m unittest plugins/agent/tests/test_bench.py          # da raiz do repositório, ~15 s
+python3 -m unittest plugins/agent/tests/test_bench_harness.py  # o harness com um claude falso, ~13 s, sem gastar
 ```
+
+O teste do harness espera de verdade pelos timeouts de 4 s do claude falso e manda Ctrl-C e SIGTERM a um bench em
+andamento; o claude falso abre um comando numa sessão própria, como o Claude Code faz, e o teste confere que ele morre
+nos três casos. Rode dentro de `unshare -Urpf --mount-proc` com HOME temporário, como os outros testes de processo.
 
 Para cada tarefa, o teste monta o `tarefinha`, confere que o `check.sh` reprova o checkout intocado (saída 1), aprova
 a solução de referência (saída 0) e reprova a errada. Também confere que o `setup.sh` gera os mesmos commits e que
