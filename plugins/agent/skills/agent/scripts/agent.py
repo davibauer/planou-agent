@@ -259,6 +259,21 @@ def tools(cfg, fontes, state):
     return out
 
 
+def moved_first(cfg, ww):
+    """PLN1215: one events fetch from this host before the sources run (it only fills the local inbox, never acks: the
+    poll after the sources hands out the same events). The lines of the move when Planou answers "moved" (the employee
+    runs on another computer now), else None; Planou off, down or failing: None (never a stop on a doubt)."""
+    from watch_core import planou
+    if ww:
+        if not cfg.get('planou'): return None
+        import planou_tick
+        if not planou_tick.liga(cfg): return None
+    elif not planou_on(cfg): return None
+    try: planou.fetch()
+    except planou.PlanouError: return None
+    return planou.moved_lines() if planou.moved_info() is not None else None
+
+
 def planou_before():
     from watch_core import planou
     return planou.apply_events(planou.poll(), lambda code, label: False)
@@ -783,6 +798,11 @@ def main(argv=None):
     por_fonte, laco = orcamentos(cfg)
     fim_laco = _INICIO + laco
     cortou = False
+    if not dry and not a.so:
+        try: antes_das_fontes = moved_first(cfg, ww)
+        except Exception: antes_das_fontes = None
+        if antes_das_fontes:                     # PLN1215: no source runs on the computer the employee left
+            print('\n'.join(antes_das_fontes)); _sai(0, False)
     for f in sel:
         try: preso = drive_probe.stuck_any(f.caminhos())     # PLN0236: a dead Windows drive must not hang the tick
         except Exception: preso = None
@@ -832,6 +852,7 @@ def main(argv=None):
     fim_tick = _INICIO + teto_tick(cfg) * 0.9
     cortes = []
     pl, pl_ww, pl_lines = False, None, []
+    moved = None                                  # PLN1215: the poll below was answered "moved"
     lembrar, resolvidas, valores = [], [], {}
     ctx.agora = datetime.now(timezone.utc)
     ativos = [g for g in ganchos if not (g.so_sem_filtro and a.so) and all(r in res for r in g.requer)]
@@ -848,7 +869,7 @@ def main(argv=None):
         # Planou: what the person did there lands in the state before the hooks. A work-watch instance keeps
         # work-watch's Planou tick (planou_tick.py: its task list, asks and tools go up after the hooks); any other
         # instance the thin one.
-        nonlocal pl, pl_ww, lembrar, resolvidas
+        nonlocal pl, pl_ww, lembrar, resolvidas, moved
         if not dry and not a.so:
             try:
                 from watch_core import planou
@@ -861,6 +882,8 @@ def main(argv=None):
                 else:
                     pl = planou_on(cfg)
                     if pl: pl_lines.extend(planou_before())
+                if (pl or pl_ww) and planou.moved_info() is not None:
+                    moved = planou.moved_lines(); return
             except Exception as e:
                 pl_lines.append(f'AVISO (planou): {type(e).__name__}: {str(e)[:160]}')
         if not dry:
@@ -874,6 +897,11 @@ def main(argv=None):
             valores[g.nome] = g.run(ctx)
 
     _fase('ganchos', _antes)
+    if moved:
+        # PLN1215: moved while the sources ran (moved_first asked before them). Their cursors are saved; nothing else
+        # of this tick: no hooks, no publish, no task/ask sync, no tools, docs, focus or heartbeat (all days late, maybe)
+        print('\n'.join(moved))
+        _sai(0, cortou)
     if not dry:
         s['ultima'] = ctx.agora.isoformat(); core.save_state(s)
     if a.json:

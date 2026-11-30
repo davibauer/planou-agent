@@ -190,7 +190,7 @@ the ones that no longer apply and never reopens one the person already answered.
 CLI (the agent's config is read from its own folder; without a "planou" block nothing is sent):
   python3 -m watch_core.planou --agent job-scout key set | status | active |
       heartbeat PHASE [--next-heavy EPOCH] [--session-id ID] |
-      poll [--next-heavy EPOCH] [--poll-s 90] [--wait 50] | cursor-commit | ack-delivered | events | ack SEQ | tarefa [PID | -] |
+      poll [--next-heavy EPOCH] [--poll-s 90] [--wait 50] | moved [--unconfirmed] (exit 1: not moved off this computer) | cursor-commit | ack-delivered | events | ack SEQ | tarefa [PID | -] |
       fila ver | fila started|in_review|done|blocked|handoff [PID] [--pr-url URL] [--no-code] [--final] [--note TEXT|-] [--ask-first ACTION[,ACTION]] [--estimate-h H] [--remaining-h H] [--pr-checks passed|failed|running] [--self-review TEXT|-] [--changes ARQ [--repo DIR] [--base REF] [--head REF]] |
       fila tempo [PID] --remaining-h H [--estimate-h H] | fila refinar [PID] --note TEXT|- |
       fila worker PID --role dev|integrator --tokens N --steps N --duration-ms N --result feito|parcial|falhou [--model M] [--key K] [--phases-from ARQ] |
@@ -1547,6 +1547,11 @@ def heartbeat(phase, next_tick=None, broken_sources=(), session_id=None, now=Non
         if phase == 'session_restart' and e.status == 422 and 'phase' in (e.fields or {}):
             return reaped + heartbeat('session_closed', next_tick, broken_sources, session_id, now)
         return reaped + [_failed(e.message if e.status else e)]
+    # PLN1215: Planou recorded nothing of a heartbeat from the host the employee left; its bare answer must not read as
+    # "no pause", "no role limit" or "tools taken" here either
+    moved = _moved_from(res, now)
+    if moved: return reaped + [moved]
+    _moved_cleared(now)
     _ok()
     if phase == 'session_closed': _workers_session_closed(session_id or _session_now(), now)
     if due: _save('tools_sent.json', {'sig': due[0], 'at': now.isoformat()})
@@ -1556,6 +1561,97 @@ def heartbeat(phase, next_tick=None, broken_sources=(), session_id=None, now=Non
     told = pause_from_heartbeat(res, phase, now) + confidentiality_from(res, phase, now)
     lessons_erased_from(res)
     return reaped + told + (flush_attachments(now) if phase == 'tick' else [])
+
+
+# ---------------------------------------------------------------- moved to another computer (PLN1215)
+# Planou (PLN1213) answers a heartbeat or a poll (`?host=`) from the host an employee was moved off with
+# "moved": {to_computer, at} and records nothing of it (no sign of life, no event handed out): the same agent key may
+# still run here, and the agent must never run on two computers. Kept in data/planou-moved.json (where it went, when, seen
+# when) with the cache/runner/runner.stopped mark, so the session's Stop hook (stop_guard.py) and the provisioner never
+# bring the runner back; runner.sh leaves with the MOVED_PREFIX line and refuses to start while the file says moved
+# (it asks Planou once first). While planou-moved.json exists nothing is acknowledged from here: an ack carries no host and
+# would take events away from the new computer. A heartbeat answered without "moved" (moved back here in Planou)
+# removes the file. An older Planou never answers "moved": nothing changes.
+MOVED_FILE = 'planou-moved.json'
+MOVED_PREFIX = '== MUDOU DE COMPUTADOR'
+
+
+def _moved_path():
+    return os.path.join(_S['root'], 'data', MOVED_FILE)
+
+
+def moved_info():
+    """The kept move ({to_computer, at, host, seen_at}), {} when the file exists but cannot be read (still moved), or
+    None when this agent was not moved off this computer. A file written on another host (it came in an export package:
+    the move was about that computer, never this one) is removed and counts as None, like the provisioner does."""
+    if not _S['root'] or not os.path.exists(_moved_path()): return None
+    try:
+        with open(_moved_path()) as f: m = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(m, dict): return {}
+    host = m.get('host')
+    if isinstance(host, str) and host.strip() and host.strip().lower() != socket.gethostname().lower():
+        try:
+            os.remove(_moved_path())
+            _log('warnings.log', f'AVISO (planou): data/planou-moved.json de outro computador ({one_line(host, 80)}), veio num '
+                                 'pacote; ignorado e apagado')
+        except OSError:
+            pass
+        return None
+    return m
+
+
+def moved_lines(m=None, unconfirmed=False):
+    """The session's lines for a move: where the employee runs now, and what not to do here. unconfirmed: Planou did not
+    answer now (runner.sh's start check), so the line tells the last "moved" it said and when, never "agora roda em"."""
+    m = moved_info() if m is None else m
+    to = one_line((m or {}).get('to_computer'), 80)
+    if unconfirmed:
+        at = str((m or {}).get('at') or '')
+        try:
+            at = datetime.fromisoformat(re.sub(r'(\.\d{6})\d+', r'\1', at.replace('Z', '+00:00'))).astimezone().strftime('%d/%m %H:%M')
+        except ValueError:
+            at = one_line(at, 40) or '?'
+        where = f'mudou para {to or "outro computador"} (ultimo aviso do Planou em {at}); Planou sem resposta agora'
+    else:
+        where = f'agora roda em {to}' if to else 'agora roda em outro computador (ainda sem nome no Planou)'
+    return [f'{MOVED_PREFIX}: {_S["instance"] or _S["agent"]} {where}; runner parado aqui',
+            '-- nao relance o runner nem rode tick aqui. Para voltar: no Planou, mude o funcionario de volta para este '
+            'computador e relance o runner']
+
+
+def _moved_from(res, now=None):
+    """Planou's "moved" in a heartbeat or events answer: keeps it (data/planou-moved.json and the runner.stopped mark) and
+    returns the session's line; None when the answer has no "moved" (an older Planou, or the employee's own host)."""
+    mv = res.get('moved') if isinstance(res, dict) else None
+    if not isinstance(mv, dict) or not _S['root']: return None
+    now = now or datetime.now(timezone.utc)
+    old = moved_info() or {}
+    to = mv.get('to_computer') if isinstance(mv.get('to_computer'), str) else None
+    new = {'to_computer': to, 'at': str(mv.get('at') or ''), 'host': socket.gethostname(),
+           'seen_at': old.get('seen_at') or now.isoformat(timespec='seconds')}
+    try:
+        if old != new:
+            fileio.write_json(_moved_path(), new, ensure_ascii=False, indent=1)
+            _log('warnings.log', f'AVISO (planou): funcionario levado para {to or "outro computador"} ({new["at"]}); '
+                                 f'o runner deste computador ({new["host"]}) para', now)
+        stopped = os.path.join(_S['root'], 'cache', 'runner', 'runner.stopped')
+        if not os.path.exists(stopped): fileio.write(stopped, now.astimezone().strftime('%Y-%m-%dT%H:%M:%S') + '\n')
+    except OSError:
+        pass
+    return moved_lines(new)[0]
+
+
+def _moved_cleared(now=None):
+    """A heartbeat answered without "moved": this computer is the employee's again, the kept move goes."""
+    if moved_info() is None: return
+    try:
+        os.remove(_moved_path())
+        _log('warnings.log', 'AVISO (planou): o Planou nao diz mais que o funcionario mudou de computador; '
+                             'data/planou-moved.json apagado', now)
+    except OSError:
+        pass
 
 
 # What the agent does with each event type (one entry per type; a new type from Planou is one more entry):
@@ -1649,6 +1745,7 @@ def fetch(next_tick=None, poll_s=None, wait=None, info=None):
     q = []
     if known: q.append(f'after={max(known)}')
     if poll_s: q.append(f'poll_s={int(poll_s)}')
+    q.append('host=' + urllib.parse.quote(socket.gethostname(), safe=''))   # PLN1215: Planou's lock by host
     wait = max(0, min(int(wait), MAX_WAIT_S)) if wait else 0
     if wait: q.append(f'wait={wait}')
     if next_tick:
@@ -1660,6 +1757,7 @@ def fetch(next_tick=None, poll_s=None, wait=None, info=None):
     if info is not None:
         raw = headers.get(WAIT_HEADER.lower())
         info['waited'] = int(raw) if raw is not None and str(raw).isdigit() else None
+    if status != 204 and _moved_from(res): return ib     # PLN1215: moved off this computer, nothing handed out
     for ev in ([] if status == 204 or not res else res.get('events') or []):
         ib['events'].setdefault(str(ev['seq']), ev)
     _save('inbox.json', ib)
@@ -1673,6 +1771,7 @@ def poll():
         ib = fetch()
     except PlanouError:
         return []
+    if moved_info() is not None: return []   # PLN1215: what came before the move is the new computer's to apply
     return [ib['events'][k] for k in sorted(ib['events'], key=int)]
 
 
@@ -2138,6 +2237,7 @@ def poll_wait(next_tick=None, poll_s=None, wait=None):
         return '', POLL_FAILED
     _ok()
     how = POLL_LONG if wait and info.get('waited') else POLL_SHORT
+    if moved_info() is not None: return '', how     # PLN1215: runner.sh leaves on data/planou-moved.json
     msgs = _messages()
     new = []
     for k in sorted(ib['events'], key=int):
@@ -2194,7 +2294,7 @@ def ack_delivered():
 
 
 def ack(seq):
-    if not active(): return False
+    if not active() or moved_info() is not None: return False      # PLN1215: the new computer's events stay there
     try:
         _call('POST', '/agent/events/ack', {'seq': int(seq)})
         return True
@@ -2874,8 +2974,9 @@ def _changes_arrived(tid, entry, ref=None):
     evs = list(ib['events'].values())
     known = [int(k) for k in ib['events']] + [int(k) for k in ib['printed']]
     try:
-        _, res = _call('GET', '/agent/events' + (f'?after={max(known)}' if known else ''))
-        evs += (res or {}).get('events') or []
+        q = ([f'after={max(known)}'] if known else []) + ['host=' + urllib.parse.quote(socket.gethostname(), safe='')]
+        _, res = _call('GET', '/agent/events?' + '&'.join(q))
+        if not _moved_from(res): evs += (res or {}).get('events') or []
     except PlanouError:
         pass
     for ev in sorted(evs, key=lambda e: int(e.get('seq') or 0)):
@@ -6482,7 +6583,7 @@ def main(argv=None):
     ap.add_argument('--agent', required=True)
     ap.add_argument('--root', help='agent folder (default: ~/.config/agent/<agent> when it exists, else ~/.config/<agent> or '
                                    '~/.config/work-watch/<instance>)')
-    ap.add_argument('cmd', choices=['key', 'status', 'active', 'heartbeat', 'poll', 'cursor-commit', 'ack-delivered', 'ack',
+    ap.add_argument('cmd', choices=['key', 'status', 'active', 'heartbeat', 'poll', 'moved', 'cursor-commit', 'ack-delivered', 'ack',
                                     'events', 'draft', 'approval', 'decision', 'pergunta', 'alert', 'cancel', 'result', 'tarefa',
                                     'fila', 'tools', 'anexo', 'attach', 'pronta', 'autonomia', 'sugestao',
                                     'worker', 'comentario', 'referencia'])
@@ -6562,6 +6663,8 @@ def main(argv=None):
     ap.add_argument('--epic', help='tarefa nova: the epic (pid or source_key)')
     ap.add_argument('--until', help='tarefa estado ... Aguardando: the day the task comes back to A fazer by itself (YYYY-MM-DD, a real date, never a guess)')
     ap.add_argument('--no-code', action='store_true', help='fila done: task without branch or PR (investigation): concludes now, no handoff')
+    ap.add_argument('--unconfirmed', action='store_true', help='moved: Planou did not answer now (the last "moved" it said, '
+                    'and when)')
     ap.add_argument('--final', action='store_true', help='fila done: concludes now, no handoff, only once the delivery is '
                     'over: with a PR only after it is merged (checked with gh, else refused); without one only after '
                     'the release or deploy')
@@ -6604,6 +6707,11 @@ def main(argv=None):
         if how != POLL_FAILED and active() and tick_change_waiting(): print(TICK_CHANGED)   # PLN0989: the runner applies it now
         if block: print(block)
         return how if a.wait else 0          # without --wait, as before: always 0 (runners up to 0.26 read the block only)
+    if a.cmd == 'moved':                  # PLN1215: runner.sh asks before starting and when it leaves
+        m = moved_info()
+        if m is None: return 1
+        print('\n'.join(moved_lines(m, unconfirmed=a.unconfirmed)))
+        return 0
     if a.cmd == 'cursor-commit':
         cursor_commit()
         return 0

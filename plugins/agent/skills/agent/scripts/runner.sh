@@ -23,6 +23,9 @@
 # (session_restart when the window loop of employee.sh closed it on purpose: ~/.config/team/<instance>.restart).
 # Stop: `runner.sh <instancia> stop` stops every runner of the instance (each one's process group and tree: the long
 # poll, the sleep, the heavy tick) and waits for them to go; relaunch = stop and up again.
+# Moved (PLN1215): Planou answering "moved" (the employee now runs on another computer) ends the runner for good, with
+# tick.out and stdout `== MUDOU DE COMPUTADOR: ...` and the runner.stopped mark; it does not start again here while
+# data/planou-moved.json says so (see `mudou`).
 # One runner per instance (PLN0082): runner.lock beside runner.pid, held while the runner lives (see `trava`).
 # Without the "planou" block (or without the key) the light loop is off and this is a plain sleep.
 # Cycle (PLN0144): Claude Code stops a background task when its Bash `timeout` runs out (30 min by default, 2 h at most),
@@ -326,6 +329,45 @@ fi
 unset RUNNER_LOCK_HELD
 # a runner of a version before the lock (it never takes it) still counts
 if eh_runner "$(cat "$D/runner.pid" 2>/dev/null)"; then echo "runner $INST ja rodando (pid $(cat "$D/runner.pid"))"; exit 0; fi
+# PLN1215: the employee was moved to another computer. Planou answers a heartbeat or a poll from this host with "moved"
+# (watch_core.planou keeps it in data/planou-moved.json): leave for good, the same agent must never run on two computers (the
+# sources would act twice and a refresh token used on both sides dies). tick.out and stdout get the
+# `== MUDOU DE COMPUTADOR` lines; runner.stopped keeps the session's Stop hook and the provisioner from bringing it
+# back; no wake heartbeat, no cursor commit, no ack (an ack from here would take the new computer's events). Checked
+# after each poll and each heavy tick, and at the start, before the rollout (a pinned older runner.sh does not know the
+# file) and before any heavy tick (its sources run before its poll): with Planou active, always one heartbeat from this
+# host first (a computer that was off, asleep or without its runner when the move happened learns it here, with no
+# planou-moved.json yet); moved = no start. A kept planou-moved.json and no answer from Planou = no start either (the line tells the
+# last "moved" Planou said and when, MOVED_HOW); no planou-moved.json and no answer = start as before (never a stop on a
+# doubt). A planou-moved.json written on another host (an export package) is dropped first (`PL moved`, watch_core.planou).
+# Planou answering without "moved" (moved back here) removes the file. Before a heavy tick, when the last answered poll
+# is older than MOVED_STALE_S (the computer came back from sleep), the same heartbeat again (`confere_mudou`).
+MOVED=$ROOT/data/planou-moved.json; MOVED_HOW=
+mudou() {
+  local l
+  l=$(PL moved $MOVED_HOW 2>/dev/null) || l="== MUDOU DE COMPUTADOR: $INST agora roda em outro computador; runner parado aqui"
+  mkdir -p "$D"; [ -e "$D/runner.stopped" ] || date '+%Y-%m-%dT%H:%M:%S' > "$D/runner.stopped"
+  { printf '%s\n' "$l"; echo "EXIT=0 $(date +%H:%M)"; } > "$D/tick.out"
+  printf '%s\t%s\n' "$(date +%FT%T)" "$(printf '%s\n' "$l" | head -n 1)" >> "$D/avisos.log"
+  [ "$(cat "$D/runner.pid" 2>/dev/null)" = "$$" ] && rm -f "$D/runner.pid"
+  printf '%s\n' "$l"
+  exit 0
+}
+LAST_PL=0; POLL_CUT=   # when Planou last answered this host (start heartbeat, a long poll neither cut short nor failed)
+MOVED_STALE_S=${MOVED_STALE_S:-$(( 3 * STEP + 60 ))}
+confere_mudou() {   # one heartbeat from this host; moved (now, or kept and no answer) = mudou; else go on
+  local hb=
+  [ -e "$MOVED" ] && PL moved >/dev/null 2>&1      # a planou-moved.json from another host goes here
+  if PL active >/dev/null 2>&1; then
+    hb=$(PL heartbeat poll 2>/dev/null)
+    case "$hb" in *'AVISO (planou)'*|*'FONTE QUEBRADA (planou)'*) ;; *) LAST_PL=$(date +%s);; esac   # answered
+  fi
+  [ -e "$MOVED" ] || return 0
+  case "$hb" in *'== MUDOU DE COMPUTADOR'*) ;; *) MOVED_HOW=--unconfirmed;; esac   # Planou did not say it now
+  mudou
+}
+# the pinned runner.sh the rollout execs below already passed this check (ROLLOUT_LIVE set): one heartbeat per launch
+if [ -z "$ROLLOUT_LIVE" ] || [ -e "$MOVED" ]; then confere_mudou; fi
 # Rollout (PLN0056, watch_core.rollout): with ~/.config/team/rollout.json naming a canary for this plugin, the runner runs
 # a snapshot of ONE version (~/.cache/team/plugins/<plugin>@<version>), never the shared copy on disk: the canary the
 # version on disk, the others the last released one. ROLLOUT_LIVE = the plugin folder on disk, checked after each heavy
@@ -720,15 +762,17 @@ while true; do
       pre=$(tsig); PT; sig_t=${pre:-unknown}
       while [ "$POLL_DONE" != 1 ] && kill -0 "$POLL_PID" 2>/dev/null; do
         r=$(( $prox - $(date +%s) ))
-        if [ "$r" -le 0 ]; then stop_poll; echo 0 > "$D/planou.rc"; break; fi   # the heavy tick never waits for Planou
+        if [ "$r" -le 0 ]; then stop_poll; echo 0 > "$D/planou.rc"; POLL_CUT=1; break; fi   # the heavy tick never waits for Planou
         # PLN0235: a poll past every normal length at the cycle's end (a hung one) never holds the runner past HARD
-        if [ "$(cycle_elapsed)" -ge "$TICK_END" ]; then stop_poll; echo 0 > "$D/planou.rc"; break; fi
+        if [ "$(cycle_elapsed)" -ge "$TICK_END" ]; then stop_poll; echo 0 > "$D/planou.rc"; POLL_CUT=1; break; fi
         dorme $(( r < STEP ? r : STEP )) poll
         sessao_viva || fecha_sessao
         s_t=$(tsig); if [ -n "$s_t" ] && [ "$s_t" != "$sig_t" ]; then sig_t=$s_t; PT; fi
       done
       wait "$POLL_PID" 2>/dev/null; POLL_PID=; POLL_DONE=0
+      [ -e "$MOVED" ] && mudou      # PLN1215: the poll was answered "moved"
       rc=$(cat "$D/planou.rc" 2>/dev/null); rc=${rc:-4}
+      [ "$POLL_CUT" = 1 ] || [ "$rc" = 4 ] || LAST_PL=$(date +%s); POLL_CUT=   # 4: the poll failed (POLL_FAILED)
       date +%FT%T > "$D/ultimo_poll"
       if grep -qxF "$TICK_CHANGED" "$D/planou.tmp"; then   # PLN0989: never a wake, applied here
         grep -vxF "$TICK_CHANGED" "$D/planou.tmp" > "$D/planou.tmp2"; mv "$D/planou.tmp2" "$D/planou.tmp"
@@ -779,12 +823,15 @@ while true; do
   fi
   # heavy tick: agent.py talks to Planou itself (answers acknowledged, tools, sign of life "tick"). Polled, never a
   # blocking wait (PLN0241): past its limit (and never past the cycle's end) it is left behind
+  # PLN1215: back from sleep (no answered poll for a while): ask Planou before the sources run
+  [ "$planou" = 1 ] && [ $(( $(date +%s) - LAST_PL )) -gt "$MOVED_STALE_S" ] && confere_mudou
   t0=$(date +%s); FIRST_DUE=
   # PLN0394: the tick's own ceiling (hooks and Planou stop at 9/10 of it) is this TEMPO, already cut by the cycle's end
   AGENT_TICK_CEILING_S="$TEMPO" timeout -k 20 "$TEMPO" python3 "$V" "${ARGS[@]}" > "$D/tick.tmp" 2>&1 & TICK=$!
   lim=$TICK_STUCK_S; m=$(( TICK_END - $(cycle_elapsed) )); [ "$m" -lt "$lim" ] && lim=$m; [ "$lim" -lt 1 ] && lim=1
   espera "$TICK" "$lim" || abandona_tick
   rc=$ESPERA_RC; TICK=
+  [ -e "$MOVED" ] && mudou        # PLN1215: the tick's heartbeat was answered "moved": nothing of this tick wakes the session
   prox=$(( $(date +%s) + INTERVALO )); echo "$prox" > "$D/next_heavy"
   # AVISO de degradacao parcial (429/500 do Teams em alguns chats) sozinho nao acorda o modelo: so' registra
   # Linhas so' informativas nao acordam sozinhas (24/09/2026): transicao de presenca, republicacao automatica da daily e

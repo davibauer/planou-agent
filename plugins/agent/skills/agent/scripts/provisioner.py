@@ -67,7 +67,14 @@ network error, a Planou down, a 401 or an answer out of shape) each instance wit
 id the list no longer has is archived: the runner stopped, the entry taken out of agents.json (team_agents.remove), the
 secrets deleted and the folder (with the team .session) moved to ~/.config/agent-provisioner/departed/, data kept.
 Nothing goes to Planou about it (the employee is another computer's now). An instance without the marker (an adopted
-one, or one made by hand) is never touched.
+one, or one made by hand) is never archived.
+
+An adopted employee moved to another computer (PLN1215; Planou's PLN1213 answers its heartbeat and poll from this host
+with "moved") gets only its runner stopped, with the runner.stopped mark (stop_adopted), once per move, and only when
+its own heartbeat or poll said so (data/planou-moved.json of the instance, written by watch_core.planou). Never by its absence
+from the inventory answer (an answer out of shape, a re-paired computer or a recreated employee would stop agents that
+did not move). A data/planou-moved.json whose host is not this machine came in an export package: ignored and removed. Its
+session, config and agents.json entry are left alone.
 
 Secrets: the key is never printed, logged, passed as a process argument or put in an environment variable; it goes
 from the HTTP answer straight to the 0600 file. The provisioner's own credential (PLANOU_PROVISIONER_KEY=pl_pv_...) is
@@ -1086,6 +1093,7 @@ class Provisioner:
             found[name] = (a, r)
         runners = self.state.get('runners') or {}
         for gone in [n for n in runners if n not in found]: runners.pop(gone)
+        self.moved_away(found)
         try:
             answer = self.api.inventory(items)
         except ApiError as e:
@@ -1103,6 +1111,41 @@ class Provisioner:
                 log(f'{a["name"]}: o Planou recusou ({e})')
             except (OSError, subprocess.SubprocessError, ValueError) as e:
                 self.fail(a, f'falha local ({e.__class__.__name__})')
+
+    def moved_away(self, found):
+        """PLN1215: stops, once per move, the runner of an employee of this machine that Planou moved to another computer
+        (see the module's docstring). Only the explicit "moved" counts (data/planou-moved.json); a data/planou-moved.json written on
+        another host came in an export package: ignored and removed. Never raises: a stop that failed is logged and
+        tried on the next pass."""
+        done = self.state.get('moved_stopped') if isinstance(self.state.get('moved_stopped'), dict) else {}
+        self.state.pop('adopted_here', None)
+        here = socket.gethostname()
+        gone = {}
+        for name, (_, r) in found.items():
+            path = os.path.join(instance_root(name), 'data', 'planou-moved.json')
+            if not (r and r['arg']) or not NAME_RE.fullmatch(name) or not os.path.exists(path): continue
+            m = read_json(path, {})
+            m = m if isinstance(m, dict) else {}
+            host = m.get('host')
+            if isinstance(host, str) and host.strip() and host.strip().lower() != here.lower():
+                try:
+                    os.remove(path)
+                    log(f'aviso: {name}: data/planou-moved.json de outro computador ({one_line(host, 80)}), veio num pacote; '
+                        f'ignorado e apagado')
+                except OSError as e:
+                    log(f'aviso: {name}: data/planou-moved.json de outro computador nao apagado ({e.__class__.__name__}); ignorado')
+                continue
+            gone[name] = str(m.get('at') or 'moved')
+        for name, why in gone.items():
+            if done.get(name) == why: continue
+            try:
+                stop_adopted(found[name][1], name)
+            except (Fail, OSError, subprocess.SubprocessError) as e:
+                log(f'aviso: {name}: mudou de computador e o runner nao parou ({one_line(e, 120)}); tento de novo')
+                continue
+            done[name] = why
+            log(f'{name}: mudou de computador (o Planou disse ao agente); runner parado aqui')
+        self.state['moved_stopped'] = {n: w for n, w in done.items() if n in gone}
 
     def adopted(self, a, agent, r):
         """Ligar e Desligar for an agent that already ran here: agents.json "enabled" and the runner, nothing else. Its

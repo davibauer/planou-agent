@@ -54,6 +54,28 @@ turno interrompido com Esc (o Stop não roda). Como entra: o launcher `team` (ta
 `hooks/hooks.json` cobre quem instalou como plugin e fica de fora quando a cópia do launcher roda (`TEAM_STOP_GUARD=1`).
 Sessão aberta sem o launcher e sem o plugin instalado não tem o hook.
 
+Funcionário levado para outro computador (PLN1215, com o Planou da PLN1213): o heartbeat leva o `host` e o long poll de
+eventos manda `?host=` com o mesmo nome. Quando o Planou responde `moved` (`to_computer`, `at`), porque o funcionário saiu
+deste host, o runner sai de vez com `== MUDOU DE COMPUTADOR: <instância> agora roda em <computador>; runner parado aqui`
+no `tick.out` e na saída, grava `data/planou-moved.json` e a marca `cache/runner/runner.stopped` (o hook Stop fica quieto) e não
+manda heartbeat de acordada nem confirma eventos (a confirmação daqui tiraria eventos do outro computador). Todo start
+com o Planou ativo faz um heartbeat antes do canário e do tick pesado, mesmo sem `data/planou-moved.json` (o computador que
+estava desligado, dormindo ou sem runner na hora da mudança fica sabendo ali): `moved` = não sobe. Com
+`data/planou-moved.json` e o Planou sem resposta também não sobe (`mudou para <computador> (ultimo aviso do Planou em <data>);
+Planou sem resposta agora`); sem o arquivo e sem resposta, sobe como antes (nunca para por dúvida). Antes de um tick
+pesado, quando o último poll respondido é mais velho que `MOVED_STALE_S` (padrão 3 passos + 60 s: a volta do sono), o
+mesmo heartbeat de novo (poll que falhou ou foi cortado não conta como resposta). O tick pesado busca os eventos deste
+host antes das fontes (só enche a caixa local, sem confirmar nada) e, com `moved`, acaba ali sem rodar fonte nenhuma;
+se o `moved` só chega no poll depois das fontes (mudou enquanto elas rodavam), o tick acaba ali: nada de ganchos,
+publicação, sincronia de tarefas e pedidos, ferramentas, papel, foco ou heartbeat vai ao Planou. Um
+`data/planou-moved.json` gravado em outro host (veio num pacote de export) é apagado com aviso, no runner e no provisionador.
+Um heartbeat respondido sem `moved` (o funcionário voltou para este computador no Planou) apaga o arquivo. O provisionador para o runner (com a marca) do funcionário adotado só pelo `data/planou-moved.json`,
+nunca porque o inventário deixou de listá-lo. O `data/moved.json` é outra coisa: o recibo do `--export` no computador
+de origem, que nada disto lê nem apaga e que nunca para o runner (voltar com `bash runner.sh <instância>` sobe
+normalmente, como o export ensina). Planou sem o campo `moved`, ou erro: nada muda. Limite:
+um runner fixado pelo canário numa versão anterior só passa pela conferência do start; o laço dele não manda `?host=`
+nem lê o `moved` até a versão fixada ter esta mudança.
+
 O launcher `team` mora em `scripts/team.sh` desde a 0.49.1 (PLN0215). O `~/.local/bin/team` é só um atalho que roda o
 arquivo da cópia do plugin em uso, e o `git pull` nessa cópia já atualiza o launcher:
 
@@ -234,7 +256,8 @@ pede `daemon-reload`. Os agentes que já rodavam na máquina (os do `agents.json
 adotados pelo inventário: o provisionador informa o runner de cada um (de pé, parado, caiu) e segue o Ligar e o Desligar
 da tela, sem nunca criar, mudar a config ou apagar um deles. Funcionário criado por ele que saiu deste computador
 (mudou de computador ou foi para outro depois de uma revogação) tem o runner parado e a instância arquivada em
-`~/.config/agent-provisioner/departed/`, só numa resposta válida da lista do Planou. Instalar, ligar e a
+`~/.config/agent-provisioner/departed/`, só numa resposta válida da lista do Planou. Adotado levado para outro
+computador tem só o runner parado, com a marca `runner.stopped` (PLN1215, ver o hook Stop acima). Instalar, ligar e a
 configuração: [docs/provisioner.md](docs/provisioner.md). Sem pasta de trabalho (a tela pede só o papel), o config
 nasce com `repos` vazio e nenhum valor de exemplo: o agente descobre o repositório pelo `pr_url` da primeira tarefa,
 clona em `~/src/<nome>` e lê regras e ambiente de teste (`scripts/repo_discovery.py`, estado em `data/discovered.json`

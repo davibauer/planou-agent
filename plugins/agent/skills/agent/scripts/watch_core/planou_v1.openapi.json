@@ -104,6 +104,13 @@
               "type": "integer",
               "format": "int32"
             }
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6359,6 +6366,14 @@
           "cursor": {
             "type": "integer",
             "format": "int64"
+          },
+          "moved": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V1Moved"
+              }
+            ],
+            "nullable": true
           }
         }
       },
@@ -7247,6 +7262,14 @@
           },
           "confidentiality": {
             "type": "string",
+            "nullable": true
+          },
+          "moved": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V1Moved"
+              }
+            ],
             "nullable": true
           },
           "links_accepted": {
@@ -11195,6 +11218,24 @@
             "type": "boolean"
           }
         }
+      },
+      "V1Moved": {
+        "required": [
+          "to_computer",
+          "at"
+        ],
+        "type": "object",
+        "properties": {
+          "to_computer": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "nullable": true
       },
       "V1Pause": {
         "required": [

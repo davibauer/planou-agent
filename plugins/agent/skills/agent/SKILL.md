@@ -64,6 +64,13 @@ Sem instância (`/agent` sozinho): `python3 $S/scripts/agent.py` lista as instâ
 - **Saída vazia e exit 0** não acontece (o runner não acorda à toa). `== RUNNER CICLO` sozinho não é conteúdo: só relançar (seção Runner). Exit 2 = `FONTE QUEBRADA (<fonte>): <causa>`:
   dizer a causa e o conserto em uma linha; as outras fontes continuam valendo. `FONTE RECUPERADA` fecha o assunto.
 - **Blocos das fontes e dos ganchos** (`== ...`): tratar conforme os comportamentos e o `instructions.md`.
+- **`== MUDOU DE COMPUTADOR: <instância> agora roda em <computador>; runner parado aqui`** (PLN1215): o funcionário foi
+  levado para outro computador no Planou e o runner deste parou de vez (marca `cache/runner/runner.stopped`, destino em
+  `data/planou-moved.json`). Dizer ao usuário em uma linha e não relançar o runner, não rodar tick nem tratar fonte aqui (o
+  mesmo agente nunca roda em dois computadores). Relançar só se o usuário pedir: o runner pergunta ao Planou antes de
+  subir e, se o funcionário ainda está no outro computador, sai de novo com a mesma linha (com o Planou sem resposta
+  ela diz `mudou para <computador> (ultimo aviso do Planou em <data>); Planou sem resposta agora`: mesma regra). Para voltar: no Planou, mudar
+  o funcionário de volta para este computador e relançar.
 - **`== AGENDA <nome>: <texto>`** (gancho `agenda`): lembrete marcado no config; fazer o que o texto diz.
 - **`== NOTION x PLANOU (n)`** (gancho `notion_compare`, só leitura): a página do dia e o Planou discordam; mostrar as
   linhas ao usuário e investigar a causa (sync com falha, tarefa que sumiu da lista). **`== NOTION PODE DESLIGAR`**:
