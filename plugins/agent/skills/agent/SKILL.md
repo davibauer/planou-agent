@@ -351,6 +351,8 @@ python3 $S/scripts/agent.py <instância> --resolve pN    # tira um item da fila
 python3 $S/scripts/agent.py <instância> --top <SIGLA>-N ... # Top do dia (até 3, na ordem; instância com code); --top - limpa
 python3 $S/scripts/agent.py <instância> --migrate --dry # instância antiga (work-watch-<x>, job-scout, travel-agent) para ~/.config/agent; --undo volta
 python3 $S/scripts/agent.py <instância> --export --dry  # o que levar a instância para outro computador exige (config, credenciais, logins, workspace, memória, repositórios, VPN, caminhos presos); não grava nada nem mostra segredo; --json para máquina
+python3 $S/scripts/agent.py <instância> --export       # leva para outro computador: antes, escreva data/handoff.md (passagem de menos de 4 h; senão --sem-passagem); para o runner, grava o pacote cifrado no Drive (--out <pasta>); o Planou não é avisado
+python3 $S/scripts/agent.py <instância> --restore <arquivo> --sem-planou  # no outro computador: pede a senha, nunca sobrescreve (departed/), troca o HOME, clona os repositórios com as mudanças, valida e lista os logins; não liga o runner
 ```
 
 ## Sessão reiniciada

@@ -205,6 +205,15 @@ def mask_url(url):
     return re.sub(r'^([a-z][a-z0-9+.-]*://)[^/@\s]+@', r'\1***@', url or '', flags=re.I)
 
 
+def clean_url(url):
+    """A remote URL without its credential, to clone from (PLN1214): https://user:token@host/x -> https://host/x (an
+    http(s) URL loses the whole user part: a lone token is a credential too); ssh://git@host/x keeps a plain user, only a
+    user:password goes."""
+    url = (url or '').strip()
+    if re.match(r'https?://', url, re.I): return re.sub(r'^(https?://)[^/@\s]+@', r'\1', url, flags=re.I)
+    return re.sub(r'^([a-z][a-z0-9+.-]*://)[^/@\s:]+:[^/@\s]*@', r'\1', url, flags=re.I)
+
+
 def slug(path):
     """Claude Code's project folder name for a cwd (team.sh: /a/b.c_d -> -a-b-c-d)."""
     return re.sub(r'[^A-Za-z0-9]', '-', path)
@@ -505,13 +514,15 @@ def repo_info(p, role):
     if top is None:
         w = walk(p) or {}
         e.update(git=False, bytes=w.get('bytes'), files=w.get('files'), partial=w.get('partial', False)); return e
-    remotes = {}
+    remotes, urls = {}, {}
     for line in (git(p, 'config', '--get-regexp', r'^remote\..*\.url$') or '').splitlines():
         k, _, url = line.partition(' ')
         remotes[k[len('remote.'):-len('.url')]] = mask_url(url.strip())
-    e.update(git=True, top=top.strip(), remotes=remotes,
+        urls[k[len('remote.'):-len('.url')]] = clean_url(url)          # what the export clones from (PLN1214)
+    full = (git(p, 'rev-parse', 'HEAD') or '').strip() or None
+    e.update(git=True, top=top.strip(), remotes=remotes, urls=urls,
              branch=(git(p, 'rev-parse', '--abbrev-ref', 'HEAD') or '').strip() or None,
-             commit=(git(p, 'rev-parse', '--short', 'HEAD') or '').strip() or None, dirty=dirty(p))
+             commit=full[:7] if full else None, commit_full=full, dirty=dirty(p))
     listed = worktrees_from_files(dirs[1]) if isinstance(dirs, tuple) else []
     if any(w.get('stuck') for w in listed):              # git would stat the stuck one: the list from the files
         found = listed
@@ -524,7 +535,7 @@ def repo_info(p, role):
             k, _, v = line.partition(' ')
             if k == 'worktree': cur['path'] = v
             elif k == 'branch': cur['branch'] = v.replace('refs/heads/', '', 1)
-            elif k == 'HEAD': cur['commit'] = v[:7]
+            elif k == 'HEAD': cur['commit'], cur['commit_full'] = v[:7], v
             elif k in ('prunable', 'locked'): cur[k] = True
     wts = []
     for cur in found:
@@ -770,7 +781,10 @@ def render(inv):
 
 
 def cli(rest):
-    """agent.py <instance> --export --dry [--json]."""
+    """agent.py <instance> --export --dry [--json]; without --dry, the real export (export_pack.py, PLN1214)."""
+    if '--dry' not in rest:
+        import export_pack
+        return export_pack.cli(rest)
     extra = [a for a in rest if a not in ('--export', '--dry', '--json')]
     if extra: sys.exit(f'uso: agent.py {paths.NAME} --export --dry [--json] (argumento desconhecido: {" ".join(extra)})')
     if '--dry' not in rest:

@@ -39,6 +39,14 @@ Usage:
                                         secret values: config and state, credentials cited by the config, logins to
                                         redo, workspace, memory and repositories, VPN, paths tied to this machine
                                         (export_inventory.py, PLN1212)
+  agent.py <instance> --export [--out <folder>] [--passphrase-file <file>] [--sem-passagem]
+                                        the real export: stops the runner (runner.stopped), packs the instance, its
+                                        credentials and its desktop into tar | gzip | gpg AES256 with the daily copy's
+                                        passphrase, checks the sha256 at the destination (export_pack.py, PLN1214)
+  agent.py <instance> --restore <file> --sem-planou [--passphrase-file <file>]
+                                        brings an exported instance here: never writes over (departed/), swaps the
+                                        HOME, clones the repositories with their changes, validates; never starts the
+                                        runner (export_restore.py, PLN1214)
 
 Work-watch instances (behavior "work-watch", E3 of the one-plugin plan) get work-watch's tick as it was in watch.py: the
 same sources and hooks (sources/, hooks/), --pendente pN k=v, --backfill-links, --workspace, the fixed separator
@@ -655,6 +663,9 @@ def main(argv=None):
     if rest[:1] in (['--migrate'], ['--undo']):
         import migrate
         return migrate.cli(paths.NAME, rest)
+    if '--restore' in rest:                        # PLN1214: before load_config (the instance does not exist here yet)
+        import export_restore
+        sys.exit(export_restore.cli(rest))
     if '--export' in rest:                         # PLN1212: inventory only (read only, before load_config and the
         import export_inventory                    # job-scout/travel-agent engines, which would take the argument)
         sys.exit(export_inventory.cli(rest))
