@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.138.0 (2026-11-30)
+- `fila done --final` conclui na hora uma entrega que já acabou, sem passar para a próxima coluna do próprio agente. Com PR, só depois do merge: o plugin confere o estado da PR com o gh da instância e recusa se ela ainda não entrou ou se não deu para conferir. Sem PR (release em lote), só depois do deploy, com um aviso quando a tarefa não chegou por handoff. Antes, com a coluna seguinte do próprio agente, o `fila done` passava a tarefa adiante e o segundo `fila done` era recusado até abrir vaga na fila; o card acabava fechado pela tela, e o Planou contava como toque da pessoa (PLN1199).
+
 ## 0.137.0 (2026-11-30)
 - WhatsApp: nova opção `notas_proprias` na fonte (desligada por padrão). Ligada, a conversa da pessoa com o próprio número (extrato OFX, foto de uma anotação, nota de obra, lembrete mandados para si) chega num bloco próprio, `== WHATSAPP NOTAS`, com cursor próprio e os anexos pelo mesmo caminho e limites dos chats permitidos, sem pôr o número em `contatos` e sem palavra de sinal, nos modos lista e todos. Só leitura; `ignorar` com o próprio número continua valendo. Detalhes em `docs/whatsapp.md`, seção Notas para si.
 

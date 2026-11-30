@@ -131,7 +131,9 @@ state); `done` sends remaining 0. in_review, blocked, done, a 409 not_in_queue a
 Handoff (Planou 0.27.0, owners of columns): when the agent owns a column with a next state in the task's project
 (GET /agent/projects/{key}/states, `owner.is_me` and `next_state`, read fresh), `fila done` sends `handoff` instead: the
 task goes to the next column and to its owner (`PASSOU: ...`), and a 409 no_next_state falls back to done. `fila handoff`
-asks for it explicitly, without the fallback.
+asks for it explicitly, without the fallback. `fila done --final` (PLN1199) concludes at once instead, when the delivery
+is over: with a PR only once `gh pr view` says MERGED (else it refuses, before any call); without one (a batch release,
+after the deploy) it goes, with an AVISO when the task did not come by a handoff.
 One instance, the whole cycle (PLN0281, Planou 0.76.0 PLN0286): when the next column is this same agent's (dev, then
 review or QA), Planou queues the task to it again with `handed_off_by` naming this agent and the note (the branch), like
 between agents. Nothing is kept locally (except under "minimum", where the note never goes up: the branch of a
@@ -189,7 +191,7 @@ CLI (the agent's config is read from its own folder; without a "planou" block no
   python3 -m watch_core.planou --agent job-scout key set | status | active |
       heartbeat PHASE [--next-heavy EPOCH] [--session-id ID] |
       poll [--next-heavy EPOCH] [--poll-s 90] [--wait 50] | cursor-commit | ack-delivered | events | ack SEQ | tarefa [PID | -] |
-      fila ver | fila started|in_review|done|blocked|handoff [PID] [--pr-url URL] [--no-code] [--note TEXT|-] [--ask-first ACTION[,ACTION]] [--estimate-h H] [--remaining-h H] [--pr-checks passed|failed|running] [--self-review TEXT|-] [--changes ARQ [--repo DIR] [--base REF] [--head REF]] |
+      fila ver | fila started|in_review|done|blocked|handoff [PID] [--pr-url URL] [--no-code] [--final] [--note TEXT|-] [--ask-first ACTION[,ACTION]] [--estimate-h H] [--remaining-h H] [--pr-checks passed|failed|running] [--self-review TEXT|-] [--changes ARQ [--repo DIR] [--base REF] [--head REF]] |
       fila tempo [PID] --remaining-h H [--estimate-h H] | fila refinar [PID] --note TEXT|- |
       fila worker PID --role dev|integrator --tokens N --steps N --duration-ms N --result feito|parcial|falhou [--model M] [--key K] [--phases-from ARQ] |
       fila worker-start PID [--task PID2 ...] --role dev|integrator|other --label TEXT |
@@ -3020,6 +3022,32 @@ def discover_pr_checks(pr_url, timeout=20):
     return 'passed'
 
 
+def pr_state(pr_url, timeout=20):
+    """(state, None) with the PR's state read by `gh pr view <url> --json state` on the instance's gh account (MERGED,
+    OPEN, CLOSED), or (None, reason) when it could not be read: no gh, no repo_discovery, a non-zero exit (gh pr view,
+    unlike gh pr checks, prints no JSON then), a timeout or an answer that is no state. `fila done --final` reads it
+    (PLN1199): only a PR seen MERGED concludes; anything else refuses."""
+    try:
+        try:
+            import repo_discovery
+        except ImportError:     # run as a module from elsewhere: the skill's scripts folder is the parent of watch_core
+            sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            import repo_discovery
+        env = repo_discovery.gh_env(_agent_config())    # the instance's gh account (its GH_CONFIG_DIR), not ours
+    except ImportError: return None, 'sem o repo_discovery do plugin'
+    if not shutil.which('gh', path=env.get('PATH')): return None, 'gh nao encontrado no PATH'
+    try:
+        r = procgroup.run(['gh', 'pr', 'view', str(pr_url), '--json', 'state'], timeout, text=True, env=env,
+                          stdin=subprocess.DEVNULL)     # a timeout stops the children of gh too
+    except (OSError, subprocess.SubprocessError) as e: return None, f'gh falhou ({one_line(str(e), 120) or type(e).__name__})'
+    if r.returncode != 0:
+        return None, f'gh falhou (saida {r.returncode}: {one_line(r.stderr or r.stdout, 160) or "sem mensagem"})'
+    try: st = json.loads(r.stdout or '{}').get('state')
+    except (ValueError, AttributeError): st = None
+    if not isinstance(st, str) or not st.strip(): return None, 'gh nao disse o estado da PR'
+    return st.strip().upper(), None
+
+
 _CHANGES_SENT = {'list': None}          # the `changes` the last progress delivered (None: the field did not go)
 
 
@@ -3030,7 +3058,7 @@ def changes_sent():
 
 
 def progress(state, ref=None, pr_url=None, note=None, now=None, estimate_h=None, remaining_h=None, ask_first=None,
-             resolution=None, pr_checks=None, self_review=None, no_code=False, changes=None):
+             resolution=None, pr_checks=None, self_review=None, no_code=False, changes=None, final=False):
     """POST /agent/tasks/{id}/progress for a task of the agent's queue (ref: pid, task_id or source_key; empty = the only
     one). started when the work begins; in_review with the draft PR (pr_url); done concludes the task; blocked with a
     note opens a decision in "Precisa de você" (the note never goes up under "minimum"). Returns the server answer.
@@ -3055,6 +3083,14 @@ def progress(state, ref=None, pr_url=None, note=None, now=None, estimate_h=None,
     No code (PLN0693, `fila done --no-code`): a task delivered without branch or PR (an investigation, a file attached)
     concludes at once as done, resolution done, never a handoff to the review and release columns. It refuses (PlanouError
     no_code) with a `pr_url` given or already on the queue entry: a task with a PR walks the review.
+
+    Final (PLN1199, `fila done --final`): the delivery is over (the PR went in after its review, or the release is out)
+    and the agent owns the next column: concludes at once as done, resolution done, never a handoff. With a PR (given or
+    on the entry) it goes only when pr_state() reads MERGED; an open or closed PR, no gh or a gh failure refuses
+    (PlanouError final) before any call. Without a PR (a batch release closes after the deploy) it goes, with an AVISO on
+    stderr when the task did not come by a handoff (no `handed_off_by`, no own_handoff). Without the flag the handoff to
+    the agent's own next column queues the task again, and a second `fila done` gets 409 not_in_queue until Planou sends
+    it back with a free slot, so the card ended up closed through the person's /api instead.
 
     `ask_first` (blocked only): the autonomy actions that made the agent stop (ASK_FIRST_ACTIONS); Planou then shows
     "O agente parou no limite da autonomia". An action name is no free text, so it goes up under "minimum" too.
@@ -3133,7 +3169,25 @@ def progress(state, ref=None, pr_url=None, note=None, now=None, estimate_h=None,
         if pr_url or (entry or {}).get('pr_url'):
             raise PlanouError(0, 'no_code', '--no-code recusado: a tarefa tem PR; ela segue pela revisao (`fila done` sem a flag)')
         resolution = resolution or 'done'
-    discarding = state == 'done' and (no_code or resolution in ('discarded', 'no_action'))
+    if final:
+        if state != 'done': raise PlanouError(0, 'final', '--final so vale com `fila done`')
+        pr = pr_url or (entry or {}).get('pr_url')
+        if pr:      # with a PR, only after its merge: the review is never skipped by the flag
+            st, why = pr_state(pr)
+            if why:
+                raise PlanouError(0, 'final', f'--final recusado: nao deu para conferir o merge da PR ({why}). Confira '
+                                              f'`gh pr view {pr} --json state` na conta gh da instancia e repita; sem '
+                                              'merge, a tarefa segue pela revisao (`fila done` sem a flag)')
+            if st != 'MERGED':
+                raise PlanouError(0, 'final', f'--final recusado: a PR ainda nao entrou (estado {st}); a tarefa segue '
+                                              'pela revisao (`fila done` sem a flag)')
+        elif not (entry or {}).get('handed_off_by') and not own_handoff(entry or {}, now):
+            # no PR (a batch release closes after the deploy): allowed, but a card that never passed a review column
+            # must not close quietly
+            print(f'AVISO (planou): {(entry or {}).get("pid") or ref or "a tarefa"} nao chegou por handoff (nao passou '
+                  'pela revisao); `--final` conclui sem PR. Use so depois do release ou do deploy da entrega', file=sys.stderr)
+        resolution = resolution or 'done'
+    discarding = state == 'done' and (no_code or final or resolution in ('discarded', 'no_action'))
     sent = 'handoff' if state == 'done' and not discarding and owns_a_column(entry, now) else state
     stamp = (now or datetime.now(timezone.utc)).isoformat()
     # a delivery, a conclusion or a 409 not_in_queue leaves marks that older events must not undo: the high water (local
@@ -5446,6 +5500,7 @@ def _fila(a, ap):
     if a.resolution and (sub != 'done' or a.resolution not in DONE_RESOLUTIONS):
         ap.error('--resolution (done|no_action|discarded) so vale com `fila done`')
     if a.no_code and sub != 'done': ap.error('--no-code so vale com `fila done`')
+    if a.final and sub != 'done': ap.error('--final so vale com `fila done`')
     if a.self_review and sub not in SELF_REVIEW_STATES:
         ap.error('--self-review so vale com `fila in_review|done|handoff`')
     if a.changes and sub not in delivery_changes.STATES:
@@ -5490,7 +5545,7 @@ def _fila(a, ap):
             res = progress(sub, ref, a.pr_url, note, estimate_h=a.estimate_h, remaining_h=a.remaining_h,
                            ask_first=a.ask_first, resolution=a.resolution if sub == 'done' else None, pr_checks=checks,
                            self_review=_text_arg(a.self_review) if a.self_review else None,
-                           no_code=bool(a.no_code), changes=changes)
+                           no_code=bool(a.no_code), changes=changes, final=bool(a.final))
             if changes: changes_line = _changes_line(changes_sent())
             if sub == 'blocked' and paused():
                 tid, entry = _queue_entry(res.get('pid') or ref)
@@ -6507,6 +6562,9 @@ def main(argv=None):
     ap.add_argument('--epic', help='tarefa nova: the epic (pid or source_key)')
     ap.add_argument('--until', help='tarefa estado ... Aguardando: the day the task comes back to A fazer by itself (YYYY-MM-DD, a real date, never a guess)')
     ap.add_argument('--no-code', action='store_true', help='fila done: task without branch or PR (investigation): concludes now, no handoff')
+    ap.add_argument('--final', action='store_true', help='fila done: concludes now, no handoff, only once the delivery is '
+                    'over: with a PR only after it is merged (checked with gh, else refused); without one only after '
+                    'the release or deploy')
     ap.add_argument('--resolution', help='tarefa concluir: done (default), no_action or discarded')
     ap.add_argument('--completed-at', help='tarefa nova|concluir: when the work really closed (YYYY-MM-DD or ISO 8601; '
                                            'not in the future, up to 30 days back); tarefa nova: implies --done')

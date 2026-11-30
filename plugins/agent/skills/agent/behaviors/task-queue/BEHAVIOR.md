@@ -128,6 +128,19 @@ o worker de volta na mesma branch. Sessão nova com a pausa em vigor: o tick pes
    discarded|no_action` nunca faz handoff, conclui na hora de qualquer coluna e a resolução vai ao Planou (desde o Planou 0.105.0 a
    tarefa fica registrada como descartada ou sem ação, não como feita). Investigação sem código (sem branch nem PR, ex.:
    resposta em arquivo anexo) fecha com `fila done <PID> --no-code`: conclui como feita, sem handoff; recusa se a tarefa tem PR.
+   Entrega que já acabou com a tarefa ainda numa coluna com próximo estado do próprio agente: `fila done <PID> --final`
+   conclui como feita na hora, sem handoff. Ele vai no lugar do PRIMEIRO `fila done` depois do fim, nunca depois dele:
+   sem a flag, o handoff para a própria coluna seguinte põe a tarefa de novo na fila, `queued` sem `sent_seq`, e o
+   servidor responde 409 `not_in_queue` a qualquer `fila done` antes de olhar a flag, `--final` também. Card que já
+   passou para a coluna seguinte do próprio agente: esperar o `-- FILA LIBERADA` daquela coluna e então
+   `fila done <PID> --final`. Nunca fechar pela `/api` com o login da pessoa: o Planou registra como toque dela. Dois
+   casos:
+   - Com PR (ex.: PR de plugin): só depois do merge. O plugin confere com `gh pr view <url> --json state` na conta gh
+     da instância e recusa, sem chamar o Planou, se a PR não está `MERGED` (aberta ou fechada) ou se o gh falta ou falha;
+     sem merge, a tarefa segue pela revisão com `fila done` sem a flag.
+   - Sem PR (ex.: release em lote do Planou, a branch na nota e nenhum `pr_url`): só depois do deploy. Conclui sem
+     conferir nada; se a tarefa não chegou por handoff (não passou pela coluna de revisão), sai um
+     `AVISO (planou): ... nao chegou por handoff` para o fechamento não passar calado.
    - O ponto em que se fecha é o mesmo de cima: a coluna termina quando a parte do agente termina (análise entregue,
      ou a PR entrou conforme a autonomia).
    - `$PL fila handoff <PID> [--note ...]` força o handoff, sem cair para `done` (erro se a coluna não tem próximo).
