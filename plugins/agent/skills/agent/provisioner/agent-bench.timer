@@ -1,0 +1,12 @@
+# Weekly benchmark of the agent plugin (PLN1179): Sunday early morning; a week missed while the computer was off runs
+# at the next boot (Persistent).
+[Unit]
+Description=Benchmark semanal dos agentes (plugin agent)
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

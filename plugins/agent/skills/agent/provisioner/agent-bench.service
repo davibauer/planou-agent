@@ -1,0 +1,14 @@
+# Weekly benchmark of the agent plugin (PLN1179): the full set, 2 runs per task, then the comparison and the alert.
+# Started by agent-bench.timer. bench/trigger.py does nothing on a machine where the bench was never calibrated (no
+# ~/.config/team/bench/historico.jsonl) and waits for memory, load and the bench lock before it runs.
+# Installed with the provisioner (install-provisioner.sh, and provisioner.py when a version brings it); see
+# plugins/agent/bench/README.md.
+[Unit]
+Description=Benchmark semanal dos agentes (plugin agent)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 %h/.claude/skills/agent/scripts/bench_trigger.py semanal
+Nice=10
+Environment=PATH=%h/.local/share/planou/python/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1

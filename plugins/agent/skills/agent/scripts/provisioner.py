@@ -1668,6 +1668,8 @@ EXIT_RESTART = 75           # "restart me": systemd (Restart=always) starts the 
 ROLLOUT_AGENT = 'agent-provisioner'
 UNIT_NAME = 'agent-provisioner.service'
 UNIT_MARK = '# Local provisioner of the agent plugin'
+BENCH_UNITS = ('agent-bench.service', 'agent-bench.timer')   # PLN1179, installed by maintain_unit
+BENCH_MARK = '# Weekly benchmark of the agent plugin'
 if SCRIPTS not in sys.path: sys.path.insert(0, SCRIPTS)
 
 
@@ -1771,22 +1773,48 @@ def kept_exec(have, want):
 
 def maintain_unit():
     """The installed unit follows this version's template: rewritten and daemon-reload when it differs. Only a unit this
-    plugin installed (its first line) is touched; an ExecStart that runs another existing copy stays (kept_exec)."""
-    unit = os.path.join(os.environ.get('XDG_CONFIG_HOME') or home('.config'), 'systemd', 'user', UNIT_NAME)
+    plugin installed (its first line) is touched; an ExecStart that runs another existing copy stays (kept_exec).
+    PLN1179: on a computer whose provisioner unit this plugin installed, the weekly benchmark's units
+    (agent-bench.service and .timer) are written when missing (and the timer enabled, that once: a person who turns it
+    off later keeps it off) and follow the template when this plugin wrote them. The timer spends nothing where the
+    bench was never calibrated (bench/trigger.py)."""
+    unit_dir = os.path.join(os.environ.get('XDG_CONFIG_HOME') or home('.config'), 'systemd', 'user')
+    unit = os.path.join(unit_dir, UNIT_NAME)
     try:
         with open(os.path.join(SKILL_DIR, 'provisioner', UNIT_NAME)) as f: want = f.read()
         with open(unit) as f: have = f.read()
     except OSError:
         return
+    if not have.startswith(UNIT_MARK): return
+    notes, new_timer = [], False
     want = kept_exec(have, want)
-    if have == want or not have.startswith(UNIT_MARK): return
-    write_atomic(unit, want, 0o644)
+    if have != want:
+        write_atomic(unit, want, 0o644)
+        notes.append(f'unit atualizada ({unit})')
+    for name in BENCH_UNITS:
+        try:
+            with open(os.path.join(SKILL_DIR, 'provisioner', name)) as f: bwant = f.read()
+        except OSError:
+            continue                                    # a copy without the bench
+        path = os.path.join(unit_dir, name)
+        try:
+            with open(path) as f: bhave = f.read()
+        except OSError:
+            bhave = None
+        if bhave == bwant or (bhave is not None and not bhave.startswith(BENCH_MARK)): continue
+        write_atomic(path, bwant, 0o644)
+        notes.append(f'unit {"gravada" if bhave is None else "atualizada"} ({path})')
+        new_timer = new_timer or (bhave is None and name.endswith('.timer'))
+    if not notes: return
     ctl = os.environ.get('SYSTEMCTL') or 'systemctl'
-    try:
-        r = subprocess.run([ctl, '--user', 'daemon-reload'], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-        log(f'unit atualizada ({unit}); daemon-reload ' + ('ok' if r.returncode == 0 else f'saiu com {r.returncode}'))
-    except (OSError, subprocess.SubprocessError) as e:
-        log(f'unit atualizada ({unit}); daemon-reload falhou ({e.__class__.__name__})')
+    cmds = [['daemon-reload']] + ([['enable', '--now', BENCH_UNITS[1]]] if new_timer else [])
+    for c in cmds:
+        try:
+            r = subprocess.run([ctl, '--user', *c], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            notes.append(f'{" ".join(c)} ' + ('ok' if r.returncode == 0 else f'saiu com {r.returncode}'))
+        except (OSError, subprocess.SubprocessError) as e:
+            notes.append(f'{" ".join(c)} falhou ({e.__class__.__name__})')
+    log('; '.join(notes))
 
 
 def cmd_run(argv):

@@ -3,6 +3,7 @@
 
   bench.py run --set rapido|completo [--tasks ID,ID] [--model sonnet|default|<id>] [--plugin <dir|version>]
                [--runs N] [--arm A:B] [--parallel N] [--budget USD] [--trigger <name>] [--base-dir <dir>] [--keep]
+               [--fora-da-base]
 
 For each task (and run, and arm), in a throwaway folder under the system temp dir (never under ~/src):
 
@@ -36,6 +37,12 @@ the adjustment round; its cost is in the task's cost. Cost, tokens and duration 
 Every round writes <base>/rodadas/<YYYY-MM-DD-HHMM>-<trigger>.md and .json and one line in <base>/historico.jsonl, with
 the Claude Code version, the judge model and the hash of the task files ("the agent changed" vs "the test changed").
 <base> is --base-dir, else $BENCH_HOME, else ~/.config/team/bench.
+
+One bench at a time on the machine (PLN1179): a run holds an flock on <base>/bench.lock and another one leaves at once
+with exit 75. bench/trigger.py holds that lock across the round and its confirmation rerun and hands its open file to
+the bench.py it starts (BENCH_LOCK_FD), which takes the same lock instead of waiting on itself. The history line keeps
+the per-task hash of the task files (the comparison of bench/compare.py is per task) and `base` (false with
+--fora-da-base: a round that must never be the baseline of a comparison, like the confirmation reruns).
 """
 import argparse, concurrent.futures, datetime, fcntl, glob, hashlib, json, os, re, shutil, signal, subprocess, sys
 import tempfile, threading, time
@@ -65,7 +72,9 @@ FILES = '(sem pista da fila: comece pelo mapa do CLAUDE.md do repositorio)'
 # injects the agent's role into the `claude -p` session and the guard hook logs to the real guard.jsonl)
 DROP_PREFIX = ('CLAUDE_CODE_', 'GH_', 'GITHUB_', 'PLANOU_', 'GIT_', 'TEAM_')
 DROP = {'CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT', 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE', 'SSH_AUTH_SOCK', 'SSH_ASKPASS',
-        'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'TAREFINHA_AGORA', 'VIGIA', 'AI_AGENT'}
+        'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'TAREFINHA_AGORA', 'VIGIA', 'AI_AGENT', 'BENCH_LOCK_FD'}
+LOCK_NAME = 'bench.lock'
+EX_BUSY = 75
 _print_lock = threading.Lock()
 # the live claude/check processes (each in its own session) and the stop flag, so Ctrl-C kills them all
 _procs = set()
@@ -791,7 +800,8 @@ def report_md(rnd):
 def history_line(rnd, md_path):
     return {'quando': rnd['quando'], 'gatilho': rnd['gatilho'], 'conjunto': rnd['conjunto'], 'rodadas': rnd['rodadas'],
             'arquivo': md_path, 'claude_code': rnd['claude_code'], 'juiz': rnd['juiz'],
-            'tarefas_hash': rnd['tarefas_hash'], 'parede_s': rnd['parede_s'],
+            'tarefas_hash': rnd['tarefas_hash'], 'tarefas_hash_por_tarefa': rnd.get('tarefas_hash_por_tarefa') or {},
+            'base': rnd.get('base', True), 'parede_s': rnd['parede_s'],
             'bracos': [{'nome': b['nome'], 'modelo': b['modelo'], 'plugin_versao': b['plugin_versao'], **b['resumo'],
                         'tarefas': [{'id': r['id'], 'rodada': r['rodada'], 'estado': r['estado'],
                                      'mecanica': r['mecanica'], 'retrabalho': r['retrabalho'],
@@ -806,6 +816,30 @@ def append_line(path, obj):
     with open(path, 'a', encoding='utf-8') as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.write(json.dumps(obj, ensure_ascii=False) + '\n')
+
+
+def take_lock(base):
+    """The fd holding <base>/bench.lock (one bench at a time). BENCH_LOCK_FD names an inherited fd of the same file
+    (bench/trigger.py already holds it): flock on that open file is the lock it already has. Busy: exit 75."""
+    os.makedirs(base, exist_ok=True)
+    path = os.path.join(base, LOCK_NAME)
+    fd = os.environ.get('BENCH_LOCK_FD', '')
+    if fd.isdigit():
+        try:
+            a, b = os.fstat(int(fd)), os.stat(path)
+            if (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino):
+                fcntl.flock(int(fd), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return int(fd)
+        except OSError:
+            pass
+    f = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(f)
+        print(f'outro bench esta rodando (trava {path}); nada rodou', file=sys.stderr)
+        raise SystemExit(EX_BUSY)
+    return f
 
 
 def _sigterm(signum, frame):
@@ -843,6 +877,8 @@ def cmd_run(opts):
     arms = arms_of(opts)
     if shutil.which(opts.claude) is None and not os.path.isfile(opts.claude):
         raise SystemExit(f'claude nao encontrado: {opts.claude}')
+    base = base_dir(opts)
+    take_lock(base)                         # held until the process ends
     now = datetime.datetime.now().astimezone()
     jobs = [{'task': t, 'arm': a, 'rodada': n} for n in range(1, opts.runs + 1) for a in arms for t in tasks]
     t0 = time.time()
@@ -852,11 +888,10 @@ def cmd_run(opts):
            'paralelo': opts.parallel, 'teto_usd': opts.budget, 'claude_code': claude_version(opts.claude),
            'juiz': JUDGE_MODEL, 'tarefas_hash': tree_hash(),
            'tarefas_hash_por_tarefa': {t['id']: tree_hash(t['dir'], ('.',)) for t in tasks},
-           'parede_s': round(time.time() - t0, 1), 'bracos': []}
+           'base': not opts.fora_da_base, 'parede_s': round(time.time() - t0, 1), 'bracos': []}
     for a in arms:
         mine = [r for r in recs if r['braco'] == a['nome']]
         rnd['bracos'].append({**a, 'resumo': summarize(mine), 'tarefas': mine})
-    base = base_dir(opts)
     stem = round_path(base, opts.trigger, now)
     write_atomic(stem + '.json', json.dumps(rnd, ensure_ascii=False, indent=2))
     write_atomic(stem + '.md', report_md(rnd))
@@ -887,6 +922,8 @@ def main(argv=None):
     r.add_argument('--claude', default='claude', help=argparse.SUPPRESS)
     r.add_argument('--tasks-dir', default=TASKS, help=argparse.SUPPRESS)
     r.add_argument('--keep', action='store_true', help='mantem as pastas temporarias das tarefas')
+    r.add_argument('--fora-da-base', action='store_true',
+                   help='a rodada nunca serve de base para a comparacao (experimento, confirmacao de queda)')
     opts = ap.parse_args(argv)
     if opts.runs < 1: ap.error('--runs >= 1')
     return cmd_run(opts)

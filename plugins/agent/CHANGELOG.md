@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.135.0 (2026-11-30)
+- Benchmark dos agentes roda sozinho (PLN1179): o conjunto rápido em segundo plano depois que o canário libera uma versão do plugin agent e quando muda o `~/.claude/agents/worker.md` ou o modelo do worker (no máximo um rápido por dia somando os dois; o que fica de fora só é anotado), e o completo toda semana por um timer de usuário que o provisionador instala. O canário continua decidindo exatamente como antes e não espera pelo bench.
+- A rodada é comparada por tarefa com a última que serve de base; quando cai (menos tarefas aprovadas na conferência mecânica, ou tokens ou duração 30% acima da mediana), as tarefas que caíram rodam de novo uma vez e só a queda que se repete vira `alert --code bench` no Planou, uma vez por queda. A calibração de 29/11 18:57 nunca serve de base.
+- Só um bench por vez na máquina (`bench.lock`), e ele espera memória e carga antes de pegar a trava.
+
 ## 0.134.0 (2026-11-29)
 - Opção `behavior_config.code-review.other_model` (PLN1176, padrão `false`): ligada, o `--brief --role code-review` sem `--model` sai com `MODELO: sonnet`, e a linha `CANAL` leva o mesmo modelo, para o revisor rodar noutro modelo que o dev; se o dev da entrega rodou em `sonnet`, a sessão passa `--model default` ao revisor. Desligada, a sessão escolhe o modelo como no dev. A medição no benchmark (REV-1 e REV-2, 3 rodadas por braço) ficou inconclusiva: na primeira volta Sonnet, Opus e Haiku empatam (veredito certo no REV-1, ajuste pedido em todas no REV-2), e o "5 de 6 aprovadas" mede a dica da volta de ajuste, não a revisão. A economia é de uns US$ 0,38 por revisão; nova medição na PLN1193. Resultado em `bench/README.md`, seção "Revisor noutro modelo".
 

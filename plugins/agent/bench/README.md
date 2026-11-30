@@ -2,7 +2,7 @@
 
 Medida controlada do worker do time: o mesmo conjunto de tarefas, num repositório de teste fictício, conferido por
 fora do agente. Desenho em PLN1175. Esta pasta tem o repositório de teste `tarefinha`, as 10 tarefas (PLN1177) e o
-harness que roda o worker (`bench.py`, PLN1178). Os gatilhos e o alerta (PLN1179) vêm depois.
+harness que roda o worker (`bench.py`, PLN1178), os gatilhos e o alerta (`trigger.py` e `compare.py`, PLN1179).
 
 O benchmark **só avisa**: nunca segura o canário nem um release.
 
@@ -10,6 +10,8 @@ O benchmark **só avisa**: nunca segura o canário nem um release.
 
 ```
 bench.py              o harness: bench.py run (seção "Rodar" abaixo)
+trigger.py            os gatilhos: canário, hash e semanal, com a comparação e o alerta (seção "Gatilhos e alerta")
+compare.py            a comparação de uma rodada com a base (funções puras sobre o historico.jsonl)
 setup.sh              monta o repositório de teste: setup.sh <dest> cria <dest>/origin.git (bare) e
                       <dest>/tarefinha (clone dele, na main): o checkout que o worker recebe
 tarefinha/            os arquivos da main do tarefinha (lista de tarefas em Python, só biblioteca padrão); o
@@ -145,13 +147,82 @@ antes (daemon com fork duplo) escapa.
 Cada rodada grava `rodadas/<AAAA-MM-DD-HHMM>-<gatilho>.md` e `.json` (com a volta, as conferências e os votos de cada
 tarefa) e uma linha em `historico.jsonl`, com a versão do Claude Code, o modelo do juiz e o hash dos arquivos das
 tarefas. As sessões do worker ficam no histórico do Claude Code (`claude --resume` acha pela pasta temporária).
+A linha do histórico também leva o hash de cada tarefa (`tarefas_hash_por_tarefa`) e `base` (falso com
+`--fora-da-base`: experimento ou confirmação de queda, que nunca serve de base para a comparação).
+
+**Um bench por vez.** O `bench.py run` segura a trava `<base>/bench.lock` do começo ao fim; um segundo bench sai na
+hora com código 75, sem rodar nada. O `trigger.py` segura a mesma trava durante a rodada e a confirmação e passa o
+arquivo aberto ao `bench.py` que ele chama (`BENCH_LOCK_FD`).
+
+## Gatilhos e alerta
+
+O bench roda sozinho em três casos, sempre em segundo plano e sem segurar release nenhum:
+
+| gatilho | quem dispara | o que roda |
+|---|---|---|
+| `canario` | o `rollout.py tick` do canário do plugin agent, no tick que libera a versão | conjunto rápido, 1 rodada, com a cópia da versão liberada |
+| `hash` | o mesmo tick, nos ticks seguintes, quando muda o `~/.claude/agents/worker.md` ou o modelo do worker | conjunto rápido, 1 rodada |
+| `semanal` | o timer de usuário `agent-bench.timer` (domingo de madrugada; `Persistent`, roda no boot se o computador estava desligado) | conjunto completo, 2 rodadas, com a cópia da última versão liberada |
+
+- **Desligado** onde o bench nunca foi calibrado (sem `<base>/historico.jsonl`) ou com `AGENT_BENCH=0`.
+- **Um conjunto rápido por dia**, somando canário e hash (a versão do plugin sai várias vezes por dia). O gatilho que chega depois do rápido do dia só é anotado
+  (`pulado`), sem rodar. O semanal é à parte.
+- **Sem bench em paralelo**: com a trava ocupada, o rápido anota `ocupado` e sai; o semanal espera até `--wait-max`.
+- **Memória e carga**: antes de pegar a trava do bench, espera a regra do `heavy.py` (memória disponível e PSI) e a
+  carga de 1 minuto abaixo do número de CPUs, até `--wait-max` (padrão 2 h); sem folga, anota `adiado` e não roda.
+  Como a espera vem antes da trava, um bench manual nesse meio tempo roda normalmente, sem sair com 75. A trava do
+  `heavy.py` não é pega de propósito: um bench dura até uma hora e seguraria o build e os testes dos outros agentes.
+- **Hash**: só o que entra na sessão medida e o canário não controla. O `rollout.py` guarda em `cache/runner/bench.json`
+  da instância o hash do `~/.claude/agents/worker.md` inteiro (o `claude -p --agent worker` lê a cópia compartilhada,
+  com o HOME real) e o modelo do worker (o `model:` desse arquivo; com `inherit`, `ANTHROPIC_MODEL` ou o `model` de
+  `~/.claude/settings.json`). O `instructions.md` da instância fica de fora: a sessão medida nunca o vê (o brief vem de
+  uma instância fictícia `bench` num HOME temporário, e o ambiente sem `TEAM_*`, `VIGIA` e `AI_AGENT` não deixa o hook
+  injetar o papel). O `~/.claude/CLAUDE.md` também fica de fora (arquivo da pessoa, muda pouco; o semanal cobre). A
+  primeira leitura só anota. Versão ainda em teste no canário não dispara nada.
+
+**Comparação** (`compare.py`), por tarefa, contra a rodada anterior mais recente que serve de base: conjunto completo
+(`rapido` ou `completo`), um braço no modelo padrão, de gatilho automático (`canario-<versão>`, `hash`, `semanal`) ou
+da calibração, sem `base: false`, de versão não recusada no canário, e cuja própria comparação não achou queda. Rodada
+de decisão (`--arm`, como as do PLN1176 nas tarefas REV), manual ou de confirmação nunca é base. A rodada de calibração de 29/11/2026 18:57 (feita ainda com o papel do agent
+injetado pelo hook da sessão) está fixa em `NOT_BASE` e nunca é base; `trigger.py fora-da-base <arquivo>` marca outra.
+Só entra tarefa cujos arquivos não mudaram entre as duas rodadas (o hash da tarefa): tarefa mudada é "o teste mudou",
+não queda. Cai quando:
+
+- há menos tarefas aprovadas que na base (aprovada aqui é a mecânica verde sem timeout; o juiz não entra no alerta);
+  as tarefas cuja taxa caiu são a queda;
+- os tokens ou a duração de uma tarefa ficam mais de 30% acima da mediana dela nas últimas 5 bases.
+
+**Confirmação e alerta.** As tarefas que caíram rodam de novo uma vez (`--tasks`, 1 rodada, `--fora-da-base`); só a
+queda que se repete vale. Ela vira `alert --code bench --severity medium` no Planou, pela instância canário do plugin
+agent (ou `--instance`), uma vez: enquanto as rodadas seguintes mostram a mesma queda, não há confirmação nem alerta
+de novo (`queda_repetida`); quando uma rodada não mostra mais, a queda fecha e uma nova volta a alertar.
+
+Arquivos em `<base>`: `gatilhos.jsonl` (uma linha por gatilho: `rodou`, `pulado`, `ocupado`, `adiado`, `falhou`, com a
+comparação e o alerta), `estado.json` (o dia do último rápido, o estado de cada rodada, as quedas abertas,
+`fora_da_base`) e `gatilhos.out` (a saída das execuções soltas).
+
+```bash
+python3 plugins/agent/bench/trigger.py status                  # últimos gatilhos e quedas abertas
+python3 plugins/agent/bench/trigger.py semanal                 # o completo agora, como o timer faria
+python3 plugins/agent/bench/trigger.py fora-da-base 2026-12-01-0330-semanal.md
+```
+
+**Instalação do timer.** O provisionador grava `agent-bench.service` e `agent-bench.timer` em
+`~/.config/systemd/user/` quando faltam (ao subir, como faz com a própria unit) e liga o timer uma vez; quem desligar
+depois fica desligado. `install-provisioner.sh --uninstall` tira as duas.
 
 ## Testes
 
 ```bash
 python3 -m unittest plugins/agent/tests/test_bench.py          # da raiz do repositório, ~15 s
 python3 -m unittest plugins/agent/tests/test_bench_harness.py  # o harness com um claude falso, ~13 s, sem gastar
+python3 -m unittest plugins/agent/tests/test_bench_trigger.py  # gatilhos, comparação e alerta, ~2 s, sem claude
 ```
+
+O teste dos gatilhos troca o `bench.py` por um falso que grava a linha do histórico pedida (`AGENT_BENCH_RUN`), o
+Planou por um falso que anota o alerta (`AGENT_BENCH_PLANOU`) e a memória por um `/proc` falso. Com
+`WATCH_CORE_TEST=1`, o `trigger.py` sem esses falsos não roda bench nem alerta, e o `rollout.py` só dispara o comando
+de `AGENT_BENCH_TRIGGER`.
 
 O teste do harness espera de verdade pelos timeouts de 4 s do claude falso e manda Ctrl-C e SIGTERM a um bench em
 andamento; o claude falso abre um comando numa sessão própria, como o Claude Code faz, e o teste confere que ele morre

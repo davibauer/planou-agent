@@ -11,12 +11,19 @@
 # versions arrive with the plugin (see the unit and docs/provisioner.md). Exception, PROVISIONER_SCRIPT=<path> (install.sh,
 # PLN0336: the skill's copy is older or has no provisioner): the unit runs that provisioner.py, the installed copy's,
 # until a run without it; %h stands for the home folder.
+#
+# PLN1179: the weekly benchmark (agent-bench.service and agent-bench.timer) is installed by the provisioner itself when it
+# starts (provisioner.py maintain_unit: written only when missing, then the timer enabled once), so a version that
+# brings it reaches every computer with the service; --uninstall removes them with the provisioner's unit.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 unit_src="$here/agent-provisioner.service"
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 unit="$unit_dir/agent-provisioner.service"
+bench_units="agent-bench.service agent-bench.timer"
+bench_mark='# Weekly benchmark of the agent plugin'
+ours() { case "$(head -n 1 "$1")" in "$bench_mark"*) return 0;; esac; return 1; }
 prov="$HOME/.config/agent-provisioner"
 cred="$prov/secrets/planou.env"
 systemctl=${SYSTEMCTL:-systemctl}
@@ -33,13 +40,22 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$uninstall" = 1 ]; then
+  # the bench's units go only when this plugin wrote them (first line is the mark): someone else's timer stays on
+  removed=0
+  if [ -f "$unit_dir/agent-bench.timer" ] && ours "$unit_dir/agent-bench.timer"; then
+    "$systemctl" --user disable --now agent-bench.timer || true
+  fi
+  for b in $bench_units; do
+    if [ -f "$unit_dir/$b" ] && ours "$unit_dir/$b"; then rm -f "$unit_dir/$b"; removed=1; fi
+  done
   if [ -f "$unit" ]; then
     "$systemctl" --user disable --now agent-provisioner.service || true
-    rm -f "$unit"; "$systemctl" --user daemon-reload || true
+    rm -f "$unit"; removed=1
     echo "servico removido ($unit). A pasta $prov fica (credencial, estado e instancias arquivadas)."
   else
     echo "servico nao instalado ($unit nao existe)"
   fi
+  if [ "$removed" = 1 ]; then "$systemctl" --user daemon-reload || true; fi
   exit 0
 fi
 

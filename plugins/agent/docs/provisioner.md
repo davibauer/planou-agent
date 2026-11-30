@@ -242,6 +242,11 @@ cópia instalada à parte, e segue o canário do time ([rollout](../../../docs/r
   outra unit, o provisionador regrava `~/.config/systemd/user/agent-provisioner.service` ao subir e pede
   `systemctl --user daemon-reload` (vale na próxima partida). Só mexe na unit que o instalador pôs (a primeira linha
   dela é a marca).
+- **Benchmark semanal (PLN1179)**: junto com a própria unit, o provisionador grava `agent-bench.service` e
+  `agent-bench.timer` quando faltam e liga o timer uma vez (quem desligar depois fica desligado: com os arquivos no
+  lugar ele não liga de novo); uma versão nova dessas units que ele mesmo gravou é regravada pelo modelo. O timer não
+  gasta nada num computador onde o bench nunca foi calibrado (`plugins/agent/bench/README.md`, seção "Gatilhos e
+  alerta"). O `install-provisioner.sh --uninstall` tira as duas quando são dele (as alheias ficam).
 - **A cópia escolhida fica**: o `ExecStart` padrão passa pelo link `~/.claude/skills/agent`, que o `install.sh` (e o
   `join.sh`, que roda o `install.sh`) não troca quando aponta para um clone com trabalho local. Enquanto essa cópia é
   mais antiga que a instalada ou não tem o `provisioner.py` (PLN0336), o `install.sh` grava o `ExecStart` (e o plist

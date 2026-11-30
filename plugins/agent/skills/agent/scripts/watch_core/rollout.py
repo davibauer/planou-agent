@@ -23,6 +23,8 @@ After each heavy tick (a safe point: nothing is half done) the runner asks `tick
     the next tick, the usual test decides; network lines in two heavy ticks in a row with Planou answering after both
     refuse the version (the old one did not fail that way with Planou up); while Planou does not answer, it waits
     again, with no limit;
+  - the agent plugin's canary on a released version also starts the benchmark's triggers (watch_core.bench_kick,
+    PLN1179): detached, silent, after the decision, so the canary decides exactly as without them;
   - any runner whose chosen version (the rule above) differs from the one it runs: ACTION=relaunch. The runner ends
     with a `== RELANCAR` block and the SESSION does the usual stop and start (the runner is a child of the session;
     the session relaunches after every wake anyway, re-reads the new SKILL.md, and the start picks the snapshot).
@@ -508,6 +510,13 @@ def cmd_tick(scripts, live, agent, rdir, rc, tick_file):
             action = 'released'
             out.append(f'-- rollout: {plugin} {running} liberada pelo canario {agent} ({now()})')
             _version_file(rdir, plugin, running, 'released')
+    if plugin == 'agent' and is_canary(data, plugin, agent):
+        try:   # PLN1179: the bench's triggers start detached and print nothing; the decision above is already taken
+            from watch_core import bench_kick
+            bench_kick.after_tick(live, running_dir, agent, rdir, running, action == 'released',
+                                  state(load(), plugin, running) == 'released')
+        except Exception:
+            pass
     disk = plugin_info(live)[1]
     stale, lines = stale_copy(scripts, live, plugin, running, disk, rdir, is_canary(load(), plugin, agent))
     if stale:
