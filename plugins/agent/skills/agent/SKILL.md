@@ -350,6 +350,7 @@ python3 $S/scripts/agent.py <instância> --pending       # fila de pendências d
 python3 $S/scripts/agent.py <instância> --resolve pN    # tira um item da fila
 python3 $S/scripts/agent.py <instância> --top <SIGLA>-N ... # Top do dia (até 3, na ordem; instância com code); --top - limpa
 python3 $S/scripts/agent.py <instância> --migrate --dry # instância antiga (work-watch-<x>, job-scout, travel-agent) para ~/.config/agent; --undo volta
+python3 $S/scripts/agent.py <instância> --export --dry  # o que levar a instância para outro computador exige (config, credenciais, logins, workspace, memória, repositórios, VPN, caminhos presos); não grava nada nem mostra segredo; --json para máquina
 ```
 
 ## Sessão reiniciada

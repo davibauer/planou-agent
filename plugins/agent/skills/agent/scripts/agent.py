@@ -34,6 +34,11 @@ Usage:
                                         bad config, it reports it in ERR
   agent.py <instance> --migrate [--dry] moves a legacy instance folder into ~/.config/agent/<instance> (migrate.py)
   agent.py <instance> --undo [--dry]    puts it back (also --migrate --undo)
+  agent.py <instance> --export --dry [--json]
+                                        what taking the instance to another computer needs, read only and without
+                                        secret values: config and state, credentials cited by the config, logins to
+                                        redo, workspace, memory and repositories, VPN, paths tied to this machine
+                                        (export_inventory.py, PLN1212)
 
 Work-watch instances (behavior "work-watch", E3 of the one-plugin plan) get work-watch's tick as it was in watch.py: the
 same sources and hooks (sources/, hooks/), --pendente pN k=v, --backfill-links, --workspace, the fixed separator
@@ -650,6 +655,9 @@ def main(argv=None):
     if rest[:1] in (['--migrate'], ['--undo']):
         import migrate
         return migrate.cli(paths.NAME, rest)
+    if '--export' in rest:                         # PLN1212: inventory only (read only, before load_config and the
+        import export_inventory                    # job-scout/travel-agent engines, which would take the argument)
+        sys.exit(export_inventory.cli(rest))
     try: cfg, err, warn = load_config()
     except schema.ConfigError as e: sys.exit(f'{paths.NAME}: {e.code}')
     if rest == ['--validate']:

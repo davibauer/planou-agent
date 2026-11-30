@@ -26,6 +26,7 @@ S=<pasta da skill agent>
 python3 $S/scripts/agent.py <instância> --validate   # confere o config
 python3 $S/scripts/agent.py <instância> --load       # o papel por camada (Regras, Instruções, Habilidades, Memória), na ordem de precedência
 python3 $S/scripts/agent.py <instância> --public-repos  # os repositórios públicos (`public: true` e o `public_repos` antigo)
+python3 $S/scripts/agent.py <instância> --export --dry [--json]  # inventário para levar a instância a outro computador: config e estado (segredos só por nome e tamanho), credenciais citadas no config e da máquina, o que precisa login de novo, workspace e memória (seguindo links), repositórios com mudanças sem commit e worktrees, VPN e caminhos presos a esta máquina; só lê
 python3 $S/scripts/agent.py <instância> --brief [repo] [--role batch-release] [--model sonnet|default] [--files "<arquivos>"]  # o pedido ao worker, só com o que o papel permite
 python3 $S/scripts/team_agents.py list        # o time em ~/.config/team/agents.json (o que o `team` e o chief-of-staff leem)
 python3 $S/scripts/team_status.py [--json]    # o time numa tabela: sessão, runner, último tick, tokens e versão (o `team-status`)
