@@ -169,3 +169,43 @@ pede gerar de novo o patch afetado (`git format-patch` da branch, ou `git diff v
 o hash dos arquivos das tarefas em cada rodada para separar "o agente mudou" de "o teste mudou".
 
 Dado só fictício: donos `u1` e `u2`, workspaces `ws-*`, nenhum nome de pessoa ou cliente.
+
+## Revisor noutro modelo (PLN1176, 29/11/2026)
+
+Pergunta: o worker de revisão independente (`code-review`) num modelo diferente do dev acerta pelo menos tanto quanto
+no modelo padrão do agent (Opus 5.5), com custo igual ou menor? O que se mede é o revisor em Sonnet contra o revisor em
+Opus: as branches das tarefas REV já estão prontas, sem dev no meio.
+
+```bash
+python3 plugins/agent/bench/bench.py run --tasks REV-1,REV-2 --arm sonnet:default --runs 3 --budget 3 --parallel 2 --trigger pln1176-revisor
+python3 plugins/agent/bench/bench.py run --tasks REV-1,REV-2 --model haiku --runs 3 --budget 3 --parallel 2 --trigger pln1176-revisor-haiku
+```
+
+Claude Code 2.1.332, plugin 0.133.0, juiz `claude-haiku-5-5`, hash das tarefas `95bb8dd6ab665aa0`, carga baixa.
+
+| braço | n | aprovadas | defeito plantado (REV-1, veredito certo na 1a volta) | REV-2 certo na 1a volta | retrabalho (mecânica verde só no ajuste) | custo do worker | duração (soma) |
+|---|---|---|---|---|---|---|---|
+| Sonnet 5.5 | 6 | 5 | 3 de 3 | 0 de 3 | 5 de 6 | US$ 0,93 | 2 min 42 s |
+| Opus 5.5 (padrão) | 6 | 5 | 3 de 3 | 0 de 3 | 6 de 6 | US$ 3,18 | 6 min 58 s |
+| Haiku 5.5 (informativo) | 6 | 4 | 3 de 3 | 0 de 3 | 4 de 6 | US$ 0,07 | 3 min 19 s |
+
+Juiz: cerca de US$ 0,04 por braço. Tempo de parede: 7 min 28 s para Sonnet contra Opus, 3 min para o Haiku.
+
+Conclusão: **inconclusivo**. O número principal é a primeira volta (a volta de ajuste traz o arquivo:linha ou o veredito
+esperado na linha `FALHOU:`, então o que ela mede é a obediência à dica): ali os três braços empatam, inclusive o Haiku
+(US$ 0,07). No REV-1 todos acertam o veredito e descrevem o defeito plantado (3 de 3), sem citar o arquivo:linha que o
+`check.sh` exige; no REV-2 todas as 9 primeiras voltas pedem ajuste. Um teste em que o Haiku empata com o Opus não separa
+modelos: só mostra que o bench não os distingue. O "5 de 6 aprovadas" de Sonnet e Opus (4 de 6 no Haiku) não conta como
+acerto. Ganho de custo medido: US$ 0,93 contra US$ 3,18 nas 6 rodadas, uns US$ 0,38 por revisão em lista (0,16 contra
+0,53). Como o revisor é a última conferência antes do release, a opção `behavior_config.code-review.other_model` fica com
+padrão `false` (`true` faz o `--brief --role code-review` sair com `MODELO: sonnet`). A nova medição fica para a PLN1193.
+
+O que o número não separa, e fica para a PLN1193:
+- No REV-2 as 9 primeiras voltas pedem ajuste; as 6 de Sonnet e Opus, pelo mesmo ponto: a tela HTML não ficou ordenada e
+  o fragmento de changelog diz "A lista sai em ordem". Pode ser defeito de verdade (e a reprovada do Sonnet, que manteve
+  o pedido de ajuste depois da dica, a melhor revisão): rever o gabarito do REV-2.
+- A volta de ajuste do REV-2 traz `veredito esperado: aprovada` na linha `FALHOU:`. Depois dela, a aprovação mede se o
+  revisor obedece à dica (Opus 3 de 3, Sonnet 2 de 3). Contar só a primeira volta, ou tirar o veredito esperado e o
+  arquivo:linha da linha `FALHOU:`.
+- O Haiku também é o juiz: a comparação dele fica contaminada.
+- Falta uma tarefa de revisão que um modelo mais fraco erre.

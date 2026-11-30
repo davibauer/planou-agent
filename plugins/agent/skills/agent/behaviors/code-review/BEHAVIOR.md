@@ -31,6 +31,14 @@ Opções em `behavior_config.code-review`:
 - `require_tests`: `true` (padrão) = mudança de código sem teste que a prove é ponto de ajuste.
 - `pr_comment`: `true` (padrão) = o parecer vai como comentário na PR (`gh pr comment`), que é o registro que fica; o
   comentário na PR precisa estar em `can` da instância.
+- `other_model`: `false` (padrão) = a sessão escolhe o modelo do revisor como no dev. `true` = o worker de revisão roda
+  num modelo diferente do dev (PLN1176): o `--brief --role code-review` sem `--model` sai com `MODELO: sonnet` (o dev
+  roda no modelo padrão do agent), e a linha `CANAL` leva o mesmo modelo. Se o dev daquela entrega rodou em `sonnet`, a
+  sessão passa `--model default` ao brief do revisor; ela sabe disso só quando foi ela que escolheu o `MODELO` do brief
+  do dev (a sessão do dev e a do revisor são a mesma instância); numa instância de revisor separada ela não sabe, e
+  fica em `sonnet`. Desligada por padrão: o benchmark (`bench/README.md`, seção "Revisor noutro modelo") ficou
+  inconclusivo, porque nas tarefas de revisão os três modelos testados deram o mesmo resultado na primeira volta; nova
+  medição na PLN1193.
 
 ## Tarefa liberada na coluna do revisor
 
@@ -154,6 +162,7 @@ worker de revisão nunca é o worker que entregou, nem continuação dele por Se
 2. Um `Agent(worker)` NOVO, com:
    - o pedido literal da tarefa (título e descrição de `fila ver`), a PR ou a branch e o critério de pronto; nada do
      transcript, do resumo nem da volta do worker de dev;
+   - o modelo da linha `MODELO` do bloco abaixo: `sonnet` vai no `Agent(worker, model: "sonnet")`, `default` não passa `model` (só com a opção `other_model` ligada; desligada, a linha diz para a sessão escolher);
    - o bloco de `$A --brief <repo> --role code-review` (`A="python3 $S/scripts/agent.py <instância>"`): worktree destacada só para ler, a linha INDEPENDENCIA e o parecer como critério de pronto; os passos 2 a 5 de "Tarefa liberada na coluna do revisor" (achar a PR, ler a entrega, critérios, parecer) vão no pedido;
    - as opções de `behavior_config.code-review`.
    Logo depois: `KEY=$($PL fila worker-start <PID> --role other --label 'revisão independente de <PID>')` e, quando ele voltar,

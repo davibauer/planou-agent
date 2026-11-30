@@ -37,6 +37,10 @@ the heavy lock with --mem 3G; a compound or written-out text gets the wrapper to
 goes through heavy.py (outside the flock -o, never inside it). A command that brings up an environment or a server
 that stays alive (e2e-env.sh, e2e.sh, up, serve, dev, start, watch, dotnet run, vite) is never wrapped: the brief names
 it and says it runs as it is. A leading FOO=1 becomes `env FOO=1 ...`; a newline counts as a compound text.
+PLN1176: behavior_config.code-review.other_model true (default false) makes the code-review worker run on a model other
+than the dev's: without `--model`, its MODELO is sonnet (the dev's default is the agent's model). Off by default: the
+benchmark's review tasks did not separate the models (inconclusive, bench/README.md; new measurement in PLN1193); with
+it off the MODELO is left to the session. An explicit `--model` always wins, and the CANAL line gets the same model.
 PLN0054: `--role prototype` is the brief of a worker whose output never enters the repository (SCRATCH_ROLES): no
 worktree (the scratchpad), no release, the PNGs as the done criterion.
 PLN1032: the CANAL line on top (cli only, brief() stays pure): Agent(worker) or claude-api, decided by
@@ -85,6 +89,9 @@ MODELS = ('sonnet', 'default')
 MAP_DEFAULT = 'docs/MAP.md'
 FILES_TODO = '(a sessao preenche: arquivos e funcoes que a mudanca toca, do mapa ou de uma busca)'
 MODEL_TODO = '(a sessao escolhe sonnet ou default pela regra do delegate-to-worker; na duvida, default)'
+REVIEW_MODEL = 'sonnet'          # PLN1176: the reviewer on a model other than the dev's default
+REVIEW_MODEL_NOTE = (' (revisor noutro modelo que o dev, PLN1176; se o dev rodou em sonnet, a sessao passa --model default; '
+                     'opcao behavior_config.code-review.other_model)')
 ECONOMY = ('comece pelos ARQUIVOS PROVAVEIS e pelo mapa, sem busca exploratoria de uma linha por vez; junte leituras e '
            'comandos independentes na mesma rodada; arquivo grande nunca inteiro (grep -n e sed -n do trecho); saida '
            'de teste e build resumida (| tail -n 20)')
@@ -215,6 +222,16 @@ def map_of(repo):
     return m if os.path.isabs(m) or m.startswith('~') else os.path.join(repo['path'], m)
 
 
+def review_model(cfg, perms, model):
+    """The model of the brief: `model` when the session chose one; for the code-review role without it, REVIEW_MODEL
+    only when behavior_config.code-review.other_model is true (PLN1176, default false); otherwise None (the session
+    fills it)."""
+    if model is not None or (perms or {}).get('role') != 'code-review': return model
+    bc = cfg.get('behavior_config') if isinstance(cfg.get('behavior_config'), dict) else {}
+    cr = bc.get('code-review') if isinstance(bc.get('code-review'), dict) else {}
+    return REVIEW_MODEL if cr.get('other_model') is True else None
+
+
 def brief(cfg, key=None, perms=None, model=None, files=None):
     """The brief as a list of lines, or None when the repo is not in the config. `perms` is the role's declaration
     ({'tools', 'actions'}, permissions.role); None keeps everything. `model` (sonnet|default) and `files` fill MODELO
@@ -246,7 +263,8 @@ def brief(cfg, key=None, perms=None, model=None, files=None):
     mp = map_of(repo)
     if mp: out.append(f'MAPA: {mp} (o que fica em cada pasta; leia antes de buscar)')
     out.append('ARQUIVOS PROVAVEIS: ' + (files or FILES_TODO))
-    out.append('MODELO: ' + (model or MODEL_TODO))
+    chosen = review_model(cfg, perms, model)
+    out.append('MODELO: ' + ((chosen + (REVIEW_MODEL_NOTE if model is None else '')) if chosen else MODEL_TODO))
     out.append('ECONOMIA: ' + ECONOMY)
     out.append('PESADO: ' + HEAVY_TEXT.format(heavy=HEAVY))
     if schema.is_public(cfg, repo):
@@ -376,7 +394,7 @@ def cli(cfg, rest, behavior_file=None):
         raise SystemExit(f'sem repositorio {key!r} em "repos" (tem: {names})' if key else
                          'sem "repos" no config nem descoberto: passe o link da PR (--brief <pr_url>); o repositorio e '
                          'clonado em ~/src/<nome> e lido (repo_discovery.py)')
-    print('\n'.join(channel(cfg, pick(cfg, key), model) + lines))
+    print('\n'.join(channel(cfg, pick(cfg, key), review_model(cfg, perms, model)) + lines))
 
 
 def channel(cfg, repo, model=None):

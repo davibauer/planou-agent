@@ -128,7 +128,7 @@ BEHAVIOR_OPTIONS = {
     'meeting-recordings': {'calendar': 'str', 'query_hours': 'int', 'push': 'strs', 'language': 'str'},
     'mobile-alerts': {'prefix': 'str', 'max_chars': 'int', 'triggers': 'strs', 'quiet': 'strs'},
     'code-review': {'max_diff_lines': 'int', 'terms_file': 'command', 'public_repos': 'strs', 'require_tests': 'bool',
-                    'pr_comment': 'bool'},
+                    'pr_comment': 'bool', 'other_model': 'bool'},
     'backlog-planning': {'max_tasks': 'int'},
     'flow-metrics': {'project': 'str', 'deploys_log': 'str', 'report_weekday': 'int', 'report_hour': 'int', 'skip': 'strs',
                      'dev_agent': 'str'},

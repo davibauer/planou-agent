@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.134.0 (2026-11-29)
+- Opção `behavior_config.code-review.other_model` (PLN1176, padrão `false`): ligada, o `--brief --role code-review` sem `--model` sai com `MODELO: sonnet`, e a linha `CANAL` leva o mesmo modelo, para o revisor rodar noutro modelo que o dev; se o dev da entrega rodou em `sonnet`, a sessão passa `--model default` ao revisor. Desligada, a sessão escolhe o modelo como no dev. A medição no benchmark (REV-1 e REV-2, 3 rodadas por braço) ficou inconclusiva: na primeira volta Sonnet, Opus e Haiku empatam (veredito certo no REV-1, ajuste pedido em todas no REV-2), e o "5 de 6 aprovadas" mede a dica da volta de ajuste, não a revisão. A economia é de uns US$ 0,38 por revisão; nova medição na PLN1193. Resultado em `bench/README.md`, seção "Revisor noutro modelo".
+
 ## 0.133.1 (2026-11-29)
 - Runner parado pelo Claude Code por falta de memória volta sozinho quando a memória libera (PLN1187). O gancho Stop e as instruções mandam relançar mesmo com a nota "não relance sozinho" do Claude Code, e o runner novo espera, vivo e dentro do ciclo, até ter pelo menos 6 GB disponíveis e `full avg60` de no máximo 5 em 3 leituras seguidas, a cada 30 s. Relança até 3 vezes no dia; depois de 2 h sem memória, ou na 4ª queda do dia, desiste: alerta médio no Planou, uma acordada `== MEMORIA NAO LIBEROU (...)` com o maior processo, e o gancho Stop fica quieto até alguém subir o runner. Vale também sem o Planou ligado. Fim por outro motivo segue como antes.
 - Importar o `ifc_index` não muda mais o tratamento de SIGPIPE do processo inteiro: o ajuste fica só na execução do script pela linha de comando. Antes, uma suíte de testes rodando num único processo podia morrer com 141 por causa disso.

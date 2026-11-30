@@ -66,7 +66,9 @@ deste comportamento cobrem (abaixo); o resto vai para a linha "NAO E DESTE PAPEL
   mover, trocar um valor, seguir um padrão que já existe), documentação e limpeza; `default` para desenho (algo novo,
   mais de um jeito de fazer) e mudança de contrato (API, formato de arquivo ou de config, o que outro agent ou programa
   lê). Na dúvida, `default`. `sonnet` vai no `Agent(worker, model: "sonnet")`; `default` não passa `model` (vale o do
-  worker, que herda o da sessão).
+  worker, que herda o da sessão). Com a opção `other_model` do code-review ligada (padrão desligada; PLN1176), o worker
+  de revisão (`--role code-review`) roda noutro modelo que o dev: o brief traz `sonnet` sem `--model`, e a sessão passa
+  `--model default` quando o `MODELO` do brief do dev que ela mesma escolheu foi `sonnet`.
 - **Onde**: `path` do repositório em `repos`, a worktree em `<worktrees>/<nome-curto>` numa branch própria a partir
   de `base` (padrão `main`). Conta do GitHub: `gh_account` do repositório e o `env` da ferramenta `gh` em `tools`.
 - **Regras**: o arquivo `rules` do repositório (ex.: `CLAUDE.md`), os `shared_rules` (regras comuns a vários
