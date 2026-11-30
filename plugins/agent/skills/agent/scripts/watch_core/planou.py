@@ -72,9 +72,11 @@ Messages from the person (spec 6.4, event `user_message`): the heartbeat declare
 (CAPABILITIES, from the EVENTS registry). Only the light loop delivers them: `-- MENSAGEM do usuario pelo Planou (HH:MM):
 <text>` in the `== PLANOU (n)` block (continuation lines indented), which wakes the session like a line typed in the
 terminal. `cursor-commit` records the message_id as delivered (cache/planou/messages.json) and `ack-delivered`, which the
-runner calls only after printing tick.out, acknowledges it. The same message_id again (at-least-once delivery) is never
-printed twice, only acknowledged. The heavy tick never prints a message and never acknowledges past one not delivered
-yet: it stops right before it and applies the rest on a later tick. Nothing mirrors the line to /agent/messages (the
+runner calls only after printing tick.out, acknowledges it, never past a task event the heavy tick has not applied yet
+(the cursor is cumulative; PLN1224: an event acknowledged unapplied would be lost when the employee moves to another
+computer), so a message after one waits for the heavy tick's ack. The same message_id again (at-least-once delivery) is
+never printed twice, only acknowledged. The heavy tick never prints a message and never acknowledges past one not
+delivered yet: it stops right before it and applies the rest on a later tick. Nothing mirrors the line to /agent/messages (the
 runner's pump sends typed prompts only); a mirror would use source_key `planou:<message_id>`.
 
 The agent's work queue (Planou "Fila do agente", event `task_queued_for_agent`): only an agent whose own config says
@@ -2225,7 +2227,8 @@ def poll_wait(next_tick=None, poll_s=None, wait=None):
     90 s. The printed seqs become final with cursor_commit(), once the block is in tick.out.
 
     The only acknowledgement here is for the person's messages: a message_id already delivered that comes again (at least
-    once delivery) is not printed, only acknowledged, and an ack that failed after a delivery is retried.
+    once delivery) is not printed, only acknowledged, and an ack that failed after a delivery is retried. Never past a
+    task event not applied yet (ack_delivered, PLN1224).
 
     Returns (block, how): POLL_LONG when the server honoured `wait` (the runner polls again right away), POLL_SHORT when
     it did not or no wait was asked (the runner sleeps its short interval), POLL_FAILED on failure (the runner backs off)."""
@@ -2282,14 +2285,41 @@ def cursor_commit(now=None):
     _save('messages.json', msgs)
 
 
+def ack_ceiling(ib=None):
+    """The highest seq the light loop may acknowledge (PLN1224), or None when nothing in the inbox holds it back. The
+    cursor is cumulative: an ack covers every event before it, and a task event the light loop only read waits for the
+    heavy tick to apply it. Acknowledging past it would lose it when the employee moves to another computer (the old one
+    stops before its heavy tick and the new one starts after the cursor; cache/ never travels). So the ceiling is the seq
+    right before the first event of the inbox that is not a `deliver` event already delivered to the session. The heavy
+    tick prunes what it applied and acknowledged, so whatever else is left in the inbox is still to apply."""
+    ib = _inbox() if ib is None else ib
+    for k in sorted(ib['events'], key=int):
+        ev = ib['events'][k]
+        if ev.get('type') in DELIVER_TYPES and delivered(ev): continue
+        return int(k) - 1
+    return None
+
+
 def ack_delivered():
-    """The runner printed tick.out: acknowledges the person's messages delivered in it (the cursor is cumulative, so the
-    highest seq covers them all). The local inbox is not pruned: task events before them still wait for the heavy tick,
-    which reads them from there. False when the ack failed (retried on the next light loop)."""
+    """The runner printed tick.out: acknowledges the person's messages delivered in it, but never past an event not
+    applied yet (ack_ceiling, PLN1224): a message after a task event waits for the heavy tick, which acknowledges both
+    once it applied the task event. A seq the heavy tick already acknowledged (pruned from the inbox) leaves to_ack with
+    no call. True when nothing failed (also when everything left waits for the heavy tick); False when the ack failed
+    (retried on the next light loop)."""
     msgs = _messages()
     if not msgs['to_ack']: return True
-    if not ack(max(msgs['to_ack'])): return False
-    msgs['to_ack'] = []
+    ib = _inbox()
+    left = sorted(s for s in msgs['to_ack'] if str(s) in ib['events'])
+    if left != sorted(msgs['to_ack']):
+        msgs['to_ack'] = left
+        _save('messages.json', msgs)
+    if not left: return True
+    top = ack_ceiling(ib)
+    ready = [s for s in left if top is None or s <= top]
+    if not ready: return True
+    upto = max(ready)
+    if not ack(upto): return False
+    msgs['to_ack'] = [s for s in left if s > upto]
     _save('messages.json', msgs)
     return True
 

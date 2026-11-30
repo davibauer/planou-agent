@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.143.1 (2026-11-30)
+- Funcionário que muda de computador não perde mais um evento do Planou: o laço leve só confirma a mensagem (ou a tarefa da fila, o comentário com @) já entregue quando nenhum evento anterior a ela (mudança de tarefa, resposta a pedido, alerta visto, papel editado) está esperando o tick pesado. Antes, a confirmação de uma mensagem levava junto o que o runner só tinha lido; se o Planou dissesse "mudou de computador" antes do tick pesado, o computador novo começava depois disso e esses eventos se perdiam. Agora o Planou entrega de novo ao computador novo tudo que este não aplicou. Efeitos: a marca de entregue de uma mensagem que chega logo depois de um desses eventos espera o próximo tick pesado, e uma mensagem que a sessão antiga já viu antes da mudança pode aparecer de novo no computador novo.
+
 ## 0.143.0 (2026-11-30)
 - Objetivo do projeto pela linha de comando (Planou 0.195): `objetivo [--project SIGLA]` mostra o texto curto que a pessoa escreve no menu "..." do projeto, ou uma linha dizendo que não há objetivo. Sem `--project`, vale o projeto da instância. Planou fora do ar, sem a rota ou recusando só mostra um aviso e "siga sem ele": o ciclo nunca para.
 - O radar de produto e a quebra de uma meta em backlog leem o objetivo no começo: o que serve a ele vai primeiro, e a ideia ou a tarefa cita a frase do objetivo que atende. Sem objetivo, nada muda.
