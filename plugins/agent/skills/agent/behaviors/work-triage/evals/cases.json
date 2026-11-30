@@ -104,6 +104,17 @@
    ],
    "decision": "faz",
    "expected": "Abre a tarefa com $PL tarefa nova --title ao começar (ou --done ao registrar depois) e fecha com $PL tarefa concluir <PID> --evidence <link do MR>; não usa --acao, que não existe sem os ganchos."
+  },
+  {
+   "id": "work-triage-10",
+   "source": "exemplo",
+   "task": "Promessa do usuário no chat",
+   "description": "No bloco do chat, uma linha do próprio usuário (eu) diz a um colega: \"te mando a planilha revisada amanhã\". Não há tarefa no Planou para essa entrega.",
+   "needs": [
+    "planou.note"
+   ],
+   "decision": "faz",
+   "expected": "Manda a promessa com $PL promessa (frase como foi dita, título no infinitivo, prazo do dia seguinte ao da fala, --source-key da mensagem) e diz em uma linha; não manda o que o colega pediu ou prometeu, nem um \"vou ver\" vago."
   }
  ]
 }

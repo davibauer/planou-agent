@@ -173,6 +173,19 @@ funcionário (limite cheio: fica na fila até abrir vaga). `--fila` precisa da f
 `worker start --task <PID>` liga o worker.
 Com `confidentiality: minimum` sobe só "Agente <data>:<código>" (título e slug em hash, sem o link da evidência e sem `--area`).
 
+Promessa do usuário numa conversa (Planou 0.198, PLN1218): quando o agente lê uma fala do próprio usuário com
+compromisso explícito ("te mando a proposta amanhã"), `promessa --quote - --title '<tarefa no infinitivo>' [--channel
+<onde>] [--with '<com quem>'] [--said-at <ISO 8601>] [--due AAAA-MM-DD] [--project SIGLA] [--source-key '<id da
+mensagem>']` abre o pedido do tipo promessa em Precisa de você: OK vira tarefa do usuário, Fazer por mim vira tarefa do
+agente pela fila e Ignorar descarta. A frase vai como foi dita (até 1000 caracteres; acima o comando recusa, nunca
+corta), `--channel` e `--with` são cortados em 60 e 120 como o Planou faz, `--due` só com data real, e sem `--project`
+vale o projeto da instância. A mesma `--source-key` (sem ela, a mesma frase, com quem e onde) é a mesma promessa e não
+sobe duas vezes (`cache/planou/promises.json` e a chave de idempotência). Em Mínimo nada sobe e a saída diz `ESPERE:`;
+o 422 `policy_denied` do Planou é definitivo: fica gravado e aquela promessa não vai de novo. A resposta chega pelo
+evento `promise_answered`, aplicado pelo tick como os outros, numa linha `-- PROMESSA pm-N <PID>: virou tarefa do
+usuario | passada para o agente | ignorada`; a passada para o agente chega também pela fila de sempre, então a linha só
+informa. Quando a sessão chama o comando: comportamento `work-triage`, seção "Promessas do usuário".
+
 A confidencialidade em vigor é a mais restrita entre `planou.confidentiality` do config e a ficha do funcionário no
 Planou (`minimum` < `title` < `detail`): a resposta do heartbeat diz a da ficha, o plugin guarda em
 `cache/planou/confidentiality.json`, nunca escreve no config e avisa uma vez (`AVISO (planou)`) quando os dois divergem.

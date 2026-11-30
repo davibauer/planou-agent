@@ -3567,6 +3567,48 @@
                     "type": "string",
                     "default": null,
                     "nullable": true
+                  },
+                  "promise": {
+                    "allOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "quote": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "channel": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "with": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "said_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "suggested_title": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "suggested_due": {
+                            "type": "string",
+                            "format": "date",
+                            "nullable": true
+                          },
+                          "project": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        },
+                        "default": null,
+                        "nullable": true
+                      }
+                    ],
+                    "nullable": true
                   }
                 }
               }
@@ -4952,6 +4994,7 @@
               "draft_discarded",
               "draft_sent",
               "notify_agent",
+              "promise_answered",
               "rejected",
               "task_assigned",
               "task_changed",
@@ -6018,6 +6061,18 @@
           "agent_decision": {
             "type": "string",
             "nullable": true
+          },
+          "task_title": {
+            "type": "string",
+            "nullable": true
+          },
+          "due_date": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -6095,6 +6150,43 @@
             "nullable": true
           }
         }
+      },
+      "AskPromiseIn": {
+        "type": "object",
+        "properties": {
+          "quote": {
+            "type": "string",
+            "nullable": true
+          },
+          "channel": {
+            "type": "string",
+            "nullable": true
+          },
+          "with": {
+            "type": "string",
+            "nullable": true
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "suggested_title": {
+            "type": "string",
+            "nullable": true
+          },
+          "suggested_due": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "project": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "default": null,
+        "nullable": true
       },
       "AskResultRequest": {
         "type": "object",
@@ -6358,6 +6450,48 @@
           "subject": {
             "type": "string",
             "default": null,
+            "nullable": true
+          },
+          "promise": {
+            "allOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "quote": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "channel": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "with": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "said_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  },
+                  "suggested_title": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "suggested_due": {
+                    "type": "string",
+                    "format": "date",
+                    "nullable": true
+                  },
+                  "project": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                },
+                "default": null,
+                "nullable": true
+              }
+            ],
             "nullable": true
           }
         }
@@ -7930,6 +8064,7 @@
           "approval",
           "draft",
           "alert",
+          "promise",
           null
         ],
         "nullable": true
@@ -11732,6 +11867,9 @@
       "$ref": "#/components/schemas/AskAnsweredEventPayload"
     },
     "notify_agent": {
+      "$ref": "#/components/schemas/AskAnsweredEventPayload"
+    },
+    "promise_answered": {
       "$ref": "#/components/schemas/AskAnsweredEventPayload"
     },
     "rejected": {

@@ -1674,6 +1674,8 @@ EVENTS = {
     'task_queued_for_agent': {'wake': True, 'deliver': True, 'capability': 'task_queue'},
     'task_released': {'wake': True, 'deliver': True, 'capability': 'task_release'},
     'task_dequeued': {'wake': True},
+    # the person answered a promise this agent brought (Planou PLN1218): OK, Fazer por mim or Ignorar (promise_line)
+    'promise_answered': {'wake': True},
     # "Pedir ajuste" (Planou 0.38.0): wakes the session with the person's text; not `deliver`: the text is kept in
     # cache/planou/changes.json and printed again with the redelivery, so the heavy tick may apply and print it too
     'task_changes_requested': {'wake': True},
@@ -2195,6 +2197,8 @@ def line(ev):
             return f'-- DECISAO {ref}: resposta livre "{p.get("note") or ""}" {who}'
         opt = f'opcao {p.get("value")}' + (f' "{p.get("option_text")}"' if p.get('option_text') else '')
         return f'-- DECISAO {ref}: {opt} {who}' + (f' nota: {p.get("note")}' if p.get('note') else '')
+    if kind == PROMISE_EVENT:
+        return promise_line(p, who)
     if kind == 'approved':
         # Phase 3 hard rule: the approval only records the OK; nothing is sent because of it.
         return (f'-- APROVADO {ref}: {p.get("title")} {who} -> OK registrado; nada foi enviado. '
@@ -2463,6 +2467,7 @@ def apply_events(events, apply, on_ask=None, on_change=None, on_state=None):
             handled = bool(on_ask and on_ask(ev))
             if kind in ASK_ANSWERS:
                 _answered(p.get('code'))
+                if kind == PROMISE_EVENT: _promise_answered(p)
                 # the answer to a refinement ask: Planou brings the task back to A fazer; the sync stops holding it
                 for v in tasks.values():
                     if (v.get('refining') or {}).get('ask') == p.get('code'): v.pop('refining', None)
@@ -3920,7 +3925,7 @@ def ask_subject(subject):
 DERIVED_PREFIX = 't:'     # prefix of the subjects derived from the title (PLN0694)
 # What changes between two asks of the same question and is dropped from the derived subject; nothing else is (numbers,
 # versions, hashes, keys and PIDs stay: two questions about two of them are two things to decide).
-_ASK_CODE = re.compile(r'\b(?:d|ap|r|al)-\d+\b')     # the code Planou gives an ask (AskRules.Prefix), always lower case
+_ASK_CODE = re.compile(r'\b(?:d|ap|r|al|pm)-\d+\b')     # the code Planou gives an ask (AskRules.Prefix), always lower case
 _MONTHS = 'janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro'
 _DATE_HOUR = re.compile(
     r'(?<![\w.])(?:\d{4}-\d{1,2}-\d{1,2}'                   # 2026-11-09
@@ -4146,7 +4151,8 @@ def report_result(code, result, reason=None):
     return True
 
 
-ASK_ANSWERS = ('decision_answered', 'approved', 'rejected', 'draft_sent', 'draft_discarded', 'alert_acknowledged')
+ASK_ANSWERS = ('decision_answered', 'approved', 'rejected', 'draft_sent', 'draft_discarded', 'alert_acknowledged',
+               'promise_answered')
 
 
 def _answered(code):
@@ -6018,6 +6024,174 @@ def _objetivo(a, ap):
     return 0
 
 
+# ---------------------------------------------------------------- the person's promises (Planou PLN1218, plugin PLN1235)
+# Something the person (the agent's owner, never a third party) promised in a conversation the agent read ("te mando a
+# proposta revisada amanhã"): a kind "promise" ask in Precisa de você, with OK (the person's task), Fazer por mim (a
+# task for this agent, through its queue) and Ignorar. The answer comes back as promise_answered (promise_line).
+
+PROMISE_EVENT = 'promise_answered'
+PROMISE_QUOTE_MAX, PROMISE_CHANNEL_MAX, PROMISE_WITH_MAX, PROMISE_TITLE_MAX = 1000, 60, 120, 200   # the server's limits
+PROMISES_FILE = 'promises.json'             # {key: {code, state, at, ...}}: what went up, so the same one never goes twice
+PROMISES_KEEP = timedelta(days=90)
+POLICY_DENIED = 'policy_denied'
+MINIMUM_PROMISE_MSG = 'em Minimo a promessa nao sobe para o Planou (a frase da conversa fica na maquina)'
+
+
+def promise_key(source_key=None, quote=None, with_=None, channel=None):
+    """The promise's local key, also the ref of its idempotency key: a hash of the stable id of the message (the same
+    message read again is the same promise), else of the sentence, with whom and where (case and spaces ignored). A
+    hash, never the id itself: a long id cut at the key's 128 characters could collide with another."""
+    sk = str(source_key or '').strip()
+    if sk: return 'sk-' + hashlib.sha256(sk.encode()).hexdigest()[:32]
+    return 'q-' + _input_hash(quote, with_, channel)
+
+
+def _said_at(v):
+    """ISO 8601 of when it was said (a time without offset is local), None when absent; ValueError when not a date."""
+    if not str(v or '').strip(): return None
+    dt = datetime.fromisoformat(re.sub(r'(\.\d{6})\d+', r'\1', str(v).strip().replace('Z', '+00:00')))
+    if dt.tzinfo is None: dt = dt.astimezone()
+    return dt.isoformat(timespec='seconds')
+
+
+def _promise_due(v):
+    """YYYY-MM-DD of a real date, None when absent; ValueError otherwise."""
+    if not str(v or '').strip(): return None
+    return datetime.strptime(str(v).strip(), '%Y-%m-%d').date().isoformat()
+
+
+def _promises_pruned(store, now):
+    cut = now - PROMISES_KEEP
+    return {k: v for k, v in store.items() if _parse_ts(v.get('at'), now) >= cut}
+
+
+def send_promise(quote, title, channel=None, with_=None, said_at=None, due=None, project=None, source_key=None, now=None):
+    """`promessa`: opens the person's promise in Planou (POST /asks, kind promise; Planou PLN1218). Returns (outcome, info):
+    'sent' (info: Planou's answer, with `repeated` when Planou already had it), 'repeated' (already sent from here: info
+    is the local entry, nothing called), 'minimum' (confidentiality "minimum" in effect: nothing sent), 'denied' (Planou
+    refused it with policy_denied now: kept as final, never sent again) or 'refused' (refused before: nothing called).
+
+    Checked here before anything goes: the sentence (as said, never cut: over 1000 UTF-16 units or looking like a secret
+    is refused), the suggested title (required, cut at 200), --due (a real date), --said-at (ISO 8601). `channel` and
+    `with_` are cut at 60 and 120 as Planou does. The project defaults to the instance's (Planou's default without one).
+    No subject: two open promises never replace each other. Raises PlanouError for what the session can fix (empty, too
+    long, bad date, unknown or archived project, Planou older than promises, network)."""
+    now = now or datetime.now(timezone.utc)
+    quote = str(quote or '').strip()
+    if not quote: raise PlanouError(0, 'quote', 'diga a frase da promessa, como foi dita (--quote, ou --quote - para ler do stdin)')
+    if _utf16(quote) > PROMISE_QUOTE_MAX:
+        raise PlanouError(0, 'quote', f'a frase passa de {PROMISE_QUOTE_MAX} caracteres: mande so o trecho da promessa '
+                                      '(o Planou recusa, nunca corta)')
+    if looks_secret(quote): raise PlanouError(0, 'quote', 'a frase parece ter um segredo (token, senha, chave): nao sobe')
+    title = one_line(title, 10000)
+    if not title: raise PlanouError(0, 'title', 'diga a tarefa sugerida, no infinitivo (--title)')
+    try:
+        due = _promise_due(due)
+    except ValueError:
+        raise PlanouError(0, 'due', f'--due {one_line(due, 40)}: use AAAA-MM-DD (data real, so a que a frase disser)') from None
+    try:
+        said = _said_at(said_at)
+    except ValueError:
+        raise PlanouError(0, 'said_at', f'--said-at {one_line(said_at, 40)}: use AAAA-MM-DDTHH:MM (ISO 8601)') from None
+    if not active(): raise PlanouError(0, 'inactive', 'Planou desligado para este agente (config, chave ou modo teste)')
+    channel, with_ = one_line(channel, 10000), one_line(with_, 10000)
+    project = one_line(project, 40) or _S.get('project') or None
+    key = promise_key(source_key, quote, with_, channel)
+    with _locked(PROMISES_FILE):
+        store = _promises_pruned(_load(PROMISES_FILE, {}), now)
+        prev = store.get(key)
+        if prev and prev.get('state') == 'refused': return 'refused', prev
+        if prev and prev.get('code'): return 'repeated', prev
+        if _S['confidentiality'] == 'minimum': return 'minimum', None
+        promise = {'quote': quote, 'channel': _clip(channel, PROMISE_CHANNEL_MAX) if channel else None,
+                   'with': _clip(with_, PROMISE_WITH_MAX) if with_ else None, 'said_at': said,
+                   'suggested_title': _clip(title, PROMISE_TITLE_MAX), 'suggested_due': due, 'project': project}
+        try:
+            res = _ask('promise', {'promise': {k: v for k, v in promise.items() if v is not None}}, key)
+        except PlanouError as e:
+            if e.code == POLICY_DENIED:
+                store[key] = {'state': 'refused', 'at': now.isoformat(), 'reason': one_line(e.message, 300)}
+                _save(PROMISES_FILE, store)
+                return 'denied', store[key]
+            if e.status == 422 and any(f.startswith('promise.project') for f in e.fields):
+                raise PlanouError(e.status, e.code, f'projeto {project}: {e.message} (use --project com a sigla de um '
+                                                    'projeto aberto, ou sem --project para o padrao)') from None
+            if e.status == 400 or (e.status == 422 and 'kind' in e.fields):
+                raise PlanouError(e.status, e.code, f'o Planou nao aceitou a promessa ({e.message}): Planou anterior as '
+                                                    'promessas (0.198)? Nada foi enviado; mostre a promessa ao usuario na sessao') from None
+            raise
+        store[key] = {'state': 'open', 'code': res.get('code'), 'at': now.isoformat(), 'title': promise['suggested_title'],
+                      'due': due, 'project': project}
+        _save(PROMISES_FILE, store)
+    return 'sent', res
+
+
+def _promise_answered(p):
+    """Heavy tick: the answer of a promise this agent sent, kept in promises.json (the line goes from promise_line)."""
+    code = p.get('code')
+    if not code: return
+    with _locked(PROMISES_FILE):
+        store = _load(PROMISES_FILE, {})
+        hit = [v for v in store.values() if v.get('code') == code]
+        for v in hit:
+            v.update(state='answered', value=p.get('value'), task_pid=p.get('task_pid'), reason=p.get('reason'))
+        if hit: _save(PROMISES_FILE, store)
+
+
+def promise_line(p, who):
+    """The `-- PROMESSA` line of a promise_answered: what the person chose, in words, and what it means for the agent."""
+    code, pid = one_line(p.get('code'), 20) or '?', one_line(p.get('task_pid'), 20)
+    head = f'-- PROMESSA {code}' + (f' {pid}' if pid else '')
+    title = one_line(p.get('task_title') or p.get('title'))
+    due = _date(p.get('due_date'))
+    what = (f' "{title}"' if title else '') + (f' (data {due})' if due else ' (sem data)')
+    v = p.get('value')
+    if v == 'ignored':
+        return f'{head}: ignorada {who} -> o usuario disse que nao era promessa: nada a fazer, nao mandar de novo'
+    if v not in ('task', 'delegate'):
+        return f'{head}: resposta {one_line(v, 20) or "?"} {who}'
+    if p.get('reason') or not pid:
+        how = 'OK (tarefa do usuario)' if v == 'task' else 'Fazer por mim'
+        return (f'{head}: {how}, mas a tarefa nao foi criada ({one_line(p.get("reason"), 120) or "sem motivo"}) {who} '
+                f'-> dizer ao usuario em uma linha; a promessa fica so na conversa')
+    if v == 'delegate':
+        return (f'{head}: passada para o agente{what} {who} -> so informa: a tarefa chega pela fila de sempre (atribuida ou '
+                f'-- FILA); nao comecar por esta linha')
+    return f'{head}: virou tarefa do usuario{what} {who} -> nada a fazer: a tarefa e dele'
+
+
+def _promessa(a, ap):
+    """promessa --quote T|- --title T [--channel C] [--with W] [--said-at ISO] [--due AAAA-MM-DD] [--project P]
+    [--source-key K]. Exit 0 sent, repeated or held back (Minimo, refused by Planou: ESPERE); 1 when it did not go and
+    the session can fix it."""
+    if a.arg or a.task or not a.quote or not a.title:
+        ap.error("use: promessa --quote '<a frase como foi dita>'|- --title '<tarefa sugerida, no infinitivo>' "
+                 "[--channel chat|email|'<reuniao>'] [--with '<com quem>'] [--said-at AAAA-MM-DDTHH:MM] [--due AAAA-MM-DD] "
+                 "[--project SIGLA] [--source-key '<id estavel da mensagem>'] (sem --task: a tarefa nasce da resposta)")
+    try:
+        outcome, info = send_promise(_text_arg(a.quote), a.title, a.channel, a.with_, a.said_at, a.due, a.project,
+                                     a.source_key)
+    except PlanouError as e:
+        print(f'AVISO (planou): {e.message}', file=sys.stderr)
+        return 1
+    if outcome == 'minimum':
+        print(f'ESPERE: {MINIMUM_PROMISE_MSG}. Nada foi enviado; mostre a promessa ao usuario na conversa desta sessao.')
+    elif outcome in ('denied', 'refused'):
+        print('ESPERE: o Planou recusa promessas deste funcionario (confidencialidade minima na ficha): a frase nao sobe. '
+              + ('Nada foi enviado e esta promessa nao vai de novo' if outcome == 'denied'
+                 else 'Esta promessa ja foi recusada antes e nao vai de novo; nada foi enviado')
+              + '; mostre-a ao usuario na conversa desta sessao.')
+    elif outcome == 'repeated' or info.get('repeated'):
+        code = info.get('code') or '?'
+        print(f'promessa ja enviada ({code}): nada duplicado; a resposta chega como -- PROMESSA {code}')
+    else:
+        code = info.get('code') or '?'
+        for w in info.get('warnings') or []: print(f'AVISO (planou): {one_line(w, 300)}', file=sys.stderr)
+        print(f'promessa {code} aberta no Planou (Precisa de voce, grupo Promessas): OK vira tarefa do usuario, Fazer por '
+              f'mim vira tarefa sua pela fila, Ignorar descarta; a resposta chega como -- PROMESSA {code}')
+    return 0
+
+
 # ---------------------------------------------------------------- the task an ask grants (Acesso pelo pedido, PLN0334)
 # An ask the agent opened about a person's task (pergunta --task PID) lets it comment, change the column and read the
 # attachments of that task while the ask is open and up to 24 h after the answer (Planou:AskTaskAccessHours).
@@ -6665,7 +6839,7 @@ def main(argv=None):
     ap.add_argument('cmd', choices=['key', 'status', 'active', 'heartbeat', 'poll', 'moved', 'cursor-commit', 'ack-delivered', 'ack',
                                     'events', 'draft', 'approval', 'decision', 'pergunta', 'alert', 'cancel', 'result', 'tarefa',
                                     'fila', 'tools', 'anexo', 'attach', 'pronta', 'autonomia', 'sugestao',
-                                    'worker', 'comentario', 'referencia', 'objetivo'])
+                                    'worker', 'comentario', 'referencia', 'objetivo', 'promessa'])
     ap.add_argument('arg', nargs='*')
     ap.add_argument('--next-heavy', help='epoch of the next heavy tick (poll, heartbeat)')
     ap.add_argument('--poll-s', type=int, help='light loop interval, sent with the poll')
@@ -6676,7 +6850,8 @@ def main(argv=None):
     ap.add_argument('--title'); ap.add_argument('--context'); ap.add_argument('--ref')
     ap.add_argument('--task', action='append', help='the task (draft, approval, decision, pergunta, alert: the last one); '
                                                     'fila worker-start, worker start|ping: one more task (repeat)')
-    ap.add_argument('--channel'); ap.add_argument('--subject', help='draft: the message subject (e-mail)')
+    ap.add_argument('--channel', help="draft: the channel; promessa: where it was said (chat, email, '<reuniao>'; cut at 60)")
+    ap.add_argument('--subject', help='draft: the message subject (e-mail)')
     ap.add_argument('--assunto', help='draft, approval, decision, pergunta, alert: the subject of the ask, short and stable '
                                       '(plugin-publish, funil-limpeza): the same question asked again replaces the open one; '
                                       'without it (and without --ref or --task) one is derived from --title')
@@ -6731,8 +6906,13 @@ def main(argv=None):
     ap.add_argument('--example', help='sugestao: an example without client data')
     ap.add_argument('--priority', help='sugestao: suggested priority, P1 (urgent) to P4 (low); default P3')
     ap.add_argument('--reply-to', help='comentario: the comment_id it answers (from the -- COMENTARIO line)')
+    ap.add_argument('--quote', help="promessa: the person's sentence as it was said (up to 1000, never cut); '-' reads stdin")
+    ap.add_argument('--with', dest='with_', help='promessa: to whom it was promised (cut at 120)')
+    ap.add_argument('--said-at', help='promessa: when it was said (ISO 8601; without offset, local time)')
+    ap.add_argument('--due', help='promessa: the suggested due date (YYYY-MM-DD), only when the sentence says it')
+    ap.add_argument('--source-key', help='promessa: a stable id of the message (same id = same promise, never sent twice)')
     ap.add_argument('--ver', action='store_true', help='comentario: list the task comments instead of posting')
-    ap.add_argument('--project', help='tarefa nova, referencia, objetivo: the project (sigla); default the instance\'s, else Planou\'s default')
+    ap.add_argument('--project', help='tarefa nova, referencia, objetivo, promessa: the project (sigla); default the instance\'s, else Planou\'s default')
     ap.add_argument('--evidence', help='tarefa nova|concluir: the evidence (MR/PR link, result in one line)')
     ap.add_argument('--done', action='store_true', help='tarefa nova: the work is already done: record it closed')
     ap.add_argument('--fila', action='store_true', help='tarefa nova: the task is born the agent\'s and started, so it shows '
@@ -6811,6 +6991,8 @@ def main(argv=None):
         return _referencia(a, ap)
     if a.cmd == 'objetivo':
         return _objetivo(a, ap)
+    if a.cmd == 'promessa':
+        return _promessa(a, ap)
     if a.cmd == 'autonomia':
         print(autonomy() or 'desconhecida (sem projeto, Planou desligado ou antigo): vale semi_autonomous')
         return 0

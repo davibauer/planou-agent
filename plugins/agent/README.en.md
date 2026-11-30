@@ -76,6 +76,14 @@ returns one line per job, with the detail in `data/judgments/<id>.md`.
   nothing left open in Precisa de você). What is in `ask_first` or `never` (messages to people,
   unapproved merge, production, deleting data or secrets, creating accounts, opening the browser) and what needs the
   user's own action still become asks.
+- The user's promises (Planou 0.198, PLN1218): when the agent reads the user's own explicit commitment in a
+  conversation ("I'll send you the proposal tomorrow"), `promessa --quote - --title '<task, infinitive>' [--channel
+  <where>] [--with '<to whom>'] [--said-at <ISO 8601>] [--due YYYY-MM-DD] [--project PREFIX] [--source-key '<message
+  id>']` opens a kind `promise` ask in Precisa de você (OK: the user's task; Fazer por mim: the agent's, through its
+  queue; Ignorar). The sentence goes as said (up to 1000 characters, refused above, never cut); the same `--source-key`
+  (without it, the same sentence, person and channel) never goes twice; under Mínimo nothing goes (`ESPERE:`), and
+  Planou's 422 `policy_denied` is final for that promise. The answer, `promise_answered`, becomes a `-- PROMESSA pm-N
+  <PID>` line. When to call it: the `work-triage` behavior, "Promessas do usuário".
 - Tests: `python3 -m unittest discover -s plugins/agent/tests`.
 
 ## One-command install

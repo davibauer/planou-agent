@@ -208,6 +208,7 @@ consegue, sem cada comportamento em `behaviors`:
   o radar de produto, a quebra de uma meta) lê o objetivo aqui no começo: o que serve a ele vai primeiro, e a escolha
   cita a frase do objetivo que atende. Sem objetivo, nada muda. Planou fora, sem a rota ou recusando: `AVISO (planou)`
   e "siga sem ele", saída 0; o ciclo segue como antes.
+- `$PL promessa --quote - --title '<tarefa no infinitivo>' --channel <onde> --with '<com quem>' --said-at <AAAA-MM-DDTHH:MM> --source-key '<id da mensagem>' [--due AAAA-MM-DD] [--project <sigla>]` (frase pelo stdin): promessa do próprio usuário lida numa conversa vira pedido em Precisa de você (OK, Fazer por mim, Ignorar; quando chamar: `work-triage`, "Promessas do usuário"); a mesma `--source-key` não duplica, em Mínimo ou recusada pelo Planou não envia (`ESPERE:`), e a resposta volta como `-- PROMESSA pm-N ...`.
 - Acesso pelo pedido (Planou 0.84): um pedido aberto pelo agente com `--task <PID>` sobre a tarefa de uma pessoa
   libera só aquela tarefa, enquanto o pedido está aberto e até 24 h depois da resposta, para fechar o ciclo:
   comentar (`$PL comentario`), mudar a coluna com `$PL tarefa estado <PID> "<coluna>"` e ler os anexos com

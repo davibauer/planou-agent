@@ -30,7 +30,9 @@ Uma linha por mudança, nunca repetida: `GRAVANDO` -> `FINALIZANDO` -> `TRANSCRE
   pedido), conferindo antes que o assunto da transcrição é o do evento casado. Assunto de outra reunião: dizer, e
   corrigir o dono (seção Consulta) em vez de escrever a ata errada.
 - `ACAO SUA`: a ação da ata com você como responsável virou pendência `reuniao`; dizer em uma linha e propor o próximo
-  passo. Prazo curto entra na fila; o resto vai para aguardando ou próximas.
+  passo. Prazo curto entra na fila; o resto vai para aguardando ou próximas. Ela nunca vira também promessa: já é
+  pendência. Outro compromisso explícito do usuário na ata, que não virou `ACAO SUA`, segue "Promessas do usuário" do
+  `work-triage` (`--channel '<assunto da reunião>'`).
 - `ERRO`: dizer a causa em uma linha (vídeo sem moov, GPU, run.sh).
 - `ERRO arquivar`: a primeira falha de arquivamento (destino fora do ar, disco sem gravação) avisa uma vez. As
   repetidas com a mesma causa ficam quietas, com espera crescente entre as tentativas (5 min, dobrando até 6 h, guardada

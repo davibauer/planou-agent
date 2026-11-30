@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.144.0 (2026-11-30)
+- O agente traz ao Planou as promessas do próprio usuário que lê nas conversas (Planou 0.198): uma fala com compromisso explícito, como "te mando a proposta amanhã", vira pedido do tipo promessa em Precisa de você, com OK (vira tarefa sua), Fazer por mim (vira tarefa do agente pela fila) e Ignorar. Pela linha de comando: `promessa --quote - --title '<tarefa no infinitivo>' [--channel] [--with] [--said-at] [--due AAAA-MM-DD] [--project SIGLA] [--source-key '<id da mensagem>']`. A mesma mensagem lida de novo não duplica. A frase vai como foi dita, até 1000 caracteres (acima disso o comando recusa e nada sobe). Com confidencialidade Mínimo nada sobe e a saída diz `ESPERE:`; se o Planou recusar pela confidencialidade mínima, aquela promessa não vai de novo.
+- A resposta chega à sessão numa linha `-- PROMESSA pm-N <PID>`: virou tarefa do usuário, passada para o agente (a tarefa chega pela fila de sempre, a linha só informa) ou ignorada.
+- O comportamento `work-triage` diz quando chamar: só compromisso explícito do próprio usuário, com entrega e, se houver, prazo; nunca pedido de outra pessoa, "vou ver" vago ou o que já é tarefa no Planou (como uma `ACAO SUA` da ata). Título sugerido no infinitivo e prazo só quando a frase diz o dia.
+
 ## 0.143.3 (2026-11-30)
 - Ata de reunião (meeting-minutes): orientação de gestor, como "desacelerar na due diligence" ou "alinhar isso com o time", vai em Decisões como diretriz e não vira linha na tabela de Ações; ação é tarefa com entrega.
 

@@ -134,6 +134,31 @@ reabrir ou editar uma tarefa no Planou vale como a caixinha da página. O que ch
 - **Foco do dia**: no projeto de que a instância é dona, o tick recalcula as até 3 tarefas do dia a cada novidade e
   grava só quando a ordem muda (regras na seção "Foco do dia" do comportamento `task-queue`). A sessão não mexe nele.
 
+## Promessas do usuário (`$PL promessa`)
+
+Nas conversas que o tick traz (chat, e-mail, ata), uma fala do próprio usuário (`eu` nos blocos de chat, ele como
+remetente no e-mail, a fala dele na ata) com compromisso explícito vira promessa no Planou: uma entrega concreta e,
+quando houver, o prazo ("te mando a proposta amanhã", "eu faço o ajuste", "fica comigo até sexta"). Na mesma triagem:
+
+```bash
+printf '%s' "<a frase como foi dita>" | $PL promessa --quote - --title '<tarefa no infinitivo>' \
+  --channel chat|email|'<assunto da reunião>' --with '<com quem>' --said-at <AAAA-MM-DDTHH:MM> \
+  --source-key '<fonte>:<conversa>:<data e hora da fala>' [--due AAAA-MM-DD] [--project <sigla>]
+```
+
+- Nunca: compromisso ou pedido de outra pessoa (só o usuário promete), "vou ver", "talvez", "depois olho" sem
+  entrega, o que já é tarefa ou pendência no Planou (a mesma entrega já aberta, uma `ACAO SUA` da ata), nem a resposta
+  que só confirma que leu.
+- `--title` curto e no infinitivo ("Revisar a proposta"). `--due` só quando a frase diz o dia ("amanhã" é a data
+  seguinte ao `--said-at`; "semana que vem" sem dia fica sem `--due`). `--quote` só o trecho da promessa, como foi
+  dito (até 1000 caracteres; acima o comando recusa e nada sobe). Sem `--project` vale o projeto da instância.
+- `--source-key` identifica a fala: a mesma conversa lida de novo em outro tick não duplica (`promessa ja enviada`).
+- `ESPERE:` (Mínimo, ou o Planou recusou por confidencialidade mínima): nada subiu e a mesma não sobe de novo; dizer a
+  promessa ao usuário em uma linha na sessão, sem insistir.
+- `-- PROMESSA pm-N ...` no tick é a resposta: `virou tarefa do usuario`, nada a fazer; `passada para o agente`, só
+  informa (a tarefa chega pela fila de sempre, atribuída ou `-- FILA`, e segue o fluxo dela); `ignorada`, não mandar
+  de novo.
+
 ## Espaço de trabalho
 
 `"workspace"` do config (`{instance}` = o nome curto da empresa; padrão `~/WorkWatch/<empresa>`, o mesmo de toda instância sem a chave; `null` desliga): `CONTEXT.md` (ler ao
