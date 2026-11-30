@@ -422,3 +422,72 @@ func TestDrainClosesInTheSameStepItDecides(t *testing.T) {
 		}
 	}
 }
+
+// notes to self (PLN1194): the chat with the account's own number (testReader: 550000000099), read with no listing
+var (
+	ownPN  = types.JID{User: "550000000099", Server: types.DefaultUserServer}
+	ownLID = types.JID{User: "100000000000099", Server: types.HiddenUserServer}
+)
+
+func fromMe(m *events.Message) *events.Message {
+	m.Info.IsFromMe = true
+	return m
+}
+
+func TestSelfNotesAreReadWithNoListingAndMarked(t *testing.T) {
+	r, _ := testReader(t, Options{SelfNotes: true})
+	if !r.handle(fromMe(msg(ownPN, ownPN, "MSGSELF1", "", "lembrete: medir a laje"))) {
+		t.Fatal("written message must be acked")
+	}
+	r.handle(fromMe(msg(friend, ownPN, "MSGSELF2", "", "mandei para outra pessoa"))) // a chat that is not mine: out
+	got := spool(t, r)
+	if len(got) != 1 || !got[0].Propria || !got[0].Eu || got[0].DeNome != "eu" || got[0].Texto != "lembrete: medir a laje" {
+		t.Fatalf("spool = %+v", got)
+	}
+	if r.sum.Descartadas != 1 {
+		t.Fatalf("descartadas = %d", r.sum.Descartadas)
+	}
+}
+
+func TestSelfNotesTakeOnlyMyOwnMessages(t *testing.T) {
+	r, _ := testReader(t, Options{SelfNotes: true})
+	if !r.handle(msg(ownPN, ownPN, "MSGSELF7", "", "nao escrita por mim")) { // not from me: dropped before any download
+		t.Fatal("a dropped message is decided (acked)")
+	}
+	if got := spool(t, r); len(got) != 0 || r.sum.Descartadas != 1 {
+		t.Fatalf("spool = %+v descartadas = %d", got, r.sum.Descartadas)
+	}
+}
+
+func TestSelfNotesAreDroppedWhenOff(t *testing.T) {
+	r, _ := testReader(t, Options{Contatos: []string{"Fulano Teste"}})
+	if !r.handle(fromMe(msg(ownPN, ownPN, "MSGSELF3", "", "extrato do mes"))) {
+		t.Fatal("a dropped message is decided (acked)")
+	}
+	if got := spool(t, r); len(got) != 0 || r.sum.Descartadas != 1 {
+		t.Fatalf("spool = %+v descartadas = %d", got, r.sum.Descartadas)
+	}
+}
+
+func TestSelfNotesByTheOwnLid(t *testing.T) {
+	r, dev := testReader(t, Options{SelfNotes: true})
+	dev.LID = ownLID
+	if !r.handle(fromMe(msg(ownLID, ownLID, "MSGSELF4", "", "foto da obra"))) {
+		t.Fatal("written message must be acked")
+	}
+	if got := spool(t, r); len(got) != 1 || !got[0].Propria || got[0].Chat != ownLID.String() {
+		t.Fatalf("spool = %+v", got)
+	}
+}
+
+func TestSelfNotesInAllModeAreNoCandidateAndTheIgnoreListWins(t *testing.T) {
+	r, _ := testReader(t, allOpts(Options{SelfNotes: true, Known: []string{hashID(salt, ownPN.String())}}))
+	r.handle(fromMe(msg(ownPN, ownPN, "MSGSELF5", "", "nota sem palavra de sinal")))
+	if got := spool(t, r); len(got) != 1 || !got[0].Propria || got[0].Candidata != "" {
+		t.Fatalf("spool = %+v", got)
+	}
+	r2, _ := testReader(t, allOpts(Options{SelfNotes: true, Ignore: []string{"+55 0000000099"}}))
+	if !r2.handle(fromMe(msg(ownPN, ownPN, "MSGSELF6", "", "nota"))) || len(spool(t, r2)) != 0 || r2.sum.Ignoradas != 1 {
+		t.Fatalf("ignored own number: spool = %+v ignoradas = %d", spool(t, r2), r2.sum.Ignoradas)
+	}
+}

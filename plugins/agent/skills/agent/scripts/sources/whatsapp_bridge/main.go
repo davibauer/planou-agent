@@ -72,6 +72,8 @@ type record struct {
 	// mode "all": why a chat outside the list was written ("novo" or "sinal") and which signals it carried
 	Candidata string   `json:"candidata,omitempty"`
 	Sinais    []string `json:"sinais,omitempty"`
+	// self_notes: a line of the chat with the account's own number (notes to self), read with no listing
+	Propria bool `json:"propria,omitempty"`
 }
 
 type anexo struct {
@@ -692,6 +694,10 @@ func (r *reader) message(evt *events.Message, origin string) bool {
 		c := r.contact(ctx, pn)
 		names = agendaNames(c)
 		allowed, rec.ChatNome = r.match.directChat(ids, users, c, pn.User)
+		// notes to self: only the person's own messages, allowed with no listing; the ignore list below still wins
+		if r.opts.SelfNotes && info.IsFromMe && r.ownChat(ids) {
+			allowed, rec.Propria = true, true
+		}
 		if r.all != nil && r.all.ignoredDirect(ids, users, names) {
 			r.mu.Lock()
 			r.sum.Ignoradas++
@@ -839,6 +845,27 @@ func (r *reader) message(evt *events.Message, origin string) bool {
 	}
 	r.mu.Unlock()
 	return true
+}
+
+// ownChat: one of the chat's addresses is the account's own (its number, or its @lid, which old sessions may not have
+// stored: then the number found for the @lid above matches). This is the person's chat with themselves.
+func (r *reader) ownChat(ids []string) bool {
+	if r.cli == nil || r.cli.Store == nil {
+		return false
+	}
+	own := map[string]bool{}
+	if r.cli.Store.ID != nil && !r.cli.Store.ID.IsEmpty() {
+		own[r.cli.Store.ID.ToNonAD().String()] = true
+	}
+	if !r.cli.Store.LID.IsEmpty() {
+		own[r.cli.Store.LID.ToNonAD().String()] = true
+	}
+	for _, id := range ids {
+		if id != "" && own[id] {
+			return true
+		}
+	}
+	return false
 }
 
 // maxNoNumberIDs caps the @lid ids listed in the warning about 1:1 chats with no known number.

@@ -24,6 +24,8 @@ type Options struct {
 	Media         bool     `json:"media"`
 	MaxMediaBytes int64    `json:"max_media_bytes"`
 	HistoryDays   int      `json:"history_days"`
+	// the person's chat with their own number (notes to self): read with no listing, in any mode, when on
+	SelfNotes bool `json:"self_notes"`
 
 	// mode "all" (todos.go): every chat may be read, the local filter decides what is written
 	Mode     string   `json:"mode"`     // "" = only the allowlist (the default), "all" = all contacts

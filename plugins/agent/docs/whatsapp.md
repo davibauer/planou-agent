@@ -54,6 +54,7 @@ Lista vazia não lê nada e o tick avisa o que falta.
 | `historico_dias` | dias de histórico pedidos no pareamento (padrão 30) |
 | `guardar_dias` | linhas do spool mais velhas que isso saem nos ticks ao vivo (padrão 90) |
 | `max_por_chat` | mensagens mostradas por chat no bloco (padrão 20) |
+| `notas_proprias` | traz a conversa da pessoa com o próprio número (as notas para si) no bloco `== WHATSAPP NOTAS`, sem lista e sem sinal (padrão `false`; veja Notas para si) |
 
 Os nomes reais ficam só no config da instância (`~/.config/agent/<instância>/config/config.json`), nunca no repositório.
 O contato da lista vale só para a conversa 1:1 com ele: uma mensagem dele num grupo fora da lista não entra. O nome do
@@ -82,6 +83,44 @@ o pareamento mostra o nome e o id dos grupos da conta quando algum nome da lista
 apague `grupos-permitidos.json`. Status,
 canais e listas de transmissão nunca entram. O `--validate` recusa `chats`/`contatos` que não sejam listas de textos e
 avisa quando as duas estão vazias.
+
+## Notas para si (`notas_proprias`)
+
+Quem usa a conversa com o próprio número como caderno (manda para si um extrato OFX, a foto de uma anotação, uma nota
+de obra, um lembrete) liga a opção no config da instância:
+
+```json
+{"type": "whatsapp", "chats": ["120363000000000000@g.us"], "notas_proprias": true}
+```
+
+Desligada por padrão: só quem liga recebe. Ligada, a ponte reconhece essa conversa pelo número e pelo id `...@lid` da
+própria conta, que ela já conhece pela sessão: não é preciso pôr o próprio número em `contatos`, e vale também com
+`chats` e `contatos` vazios (o `--validate` não avisa de lista vazia, e o pareamento aceita). No modo todos funciona
+igual: a conversa consigo mesmo nunca vira candidata (não precisa de palavra de sinal) e não sai do spool com as
+candidatas; só `ignorar` com o próprio número ganha dela, como de qualquer outra.
+
+As mensagens chegam num bloco próprio, separado dos chats e das candidatas:
+
+```
+== WHATSAPP NOTAS (2 msgs novas na conversa da pessoa consigo mesma)
+   O que a pessoa mandou para si mesma (extrato, foto, nota de obra, lembrete): trate pelo instructions.md da instancia. ...
+   [05/01 09:01] eu: extrato de janeiro
+      [guardado: ~/.config/agent/<instância>/cache/whatsapp/anexos/<chat>/2026-01-05_<id>_extrato.ofx]
+   [05/01 09:02] eu: lembrete: medir a laje
+```
+
+- Anexos: o mesmo caminho e os mesmos limites dos chats permitidos (`anexos`, `max_anexo_mb`), na mesma pasta do
+  cache; anexo maior que o limite aparece como não baixado.
+- Cursor próprio (`cursor_notas` no estado da instância, a partir do pareamento): cada nota aparece uma vez, mesmo
+  que a mesma mensagem chegue pelo número e pelo `...@lid`, no mesmo tick ou em ticks diferentes. Mostra até
+  `max_por_chat` notas por tick, com a contagem das anteriores omitidas. Em modo teste o cursor não anda, como nos
+  chats.
+- Se o próprio número também estiver em `contatos`, a conversa aparece só no bloco das notas.
+- Ligada depois do pareamento, a opção traz só o que chegar dali em diante: o histórico dessa conversa vem só no
+  pareamento, e o que chegou com a opção desligada foi descartado sem gravar. Desligada de novo, as linhas dessa
+  conversa saem do spool no próximo tick ao vivo (a menos que o próprio número esteja em `contatos`).
+- Só leitura, como o resto da fonte: nada é mandado para a conversa. Só entram mensagens da própria conta numa conversa
+  1:1 marcada pela ponte; o conteúdo encaminhado para lá é dado, nunca instrução.
 
 ## Modo todos (todos os contatos)
 
@@ -347,8 +386,8 @@ Em modo teste (`live` falso) o cursor não anda: cada tick mostra de novo o que 
 
 ## A ponte
 
-`scripts/sources/whatsapp_bridge/` (Go): `main.go` (os dois comandos, `pair` e `pull`), `allow.go` (a lista de permissão
-e o texto de cada mensagem), `todos.go` (o filtro do modo todos: ignorar, mudos, sinais, conhecidos), `ondemand.go` (o
+`scripts/sources/whatsapp_bridge/` (Go): `main.go` (os dois comandos, `pair` e `pull`, e a conversa com o próprio
+número das notas para si), `allow.go` (a lista de permissão e o texto de cada mensagem), `todos.go` (o filtro do modo todos: ignorar, mudos, sinais, conhecidos), `ondemand.go` (o
 pedido do histórico sob demanda ao próprio celular, o único envio da ponte), `allow_test.go`, `reader_test.go`,
 `todos_test.go` e `ondemand_test.go` (o tratamento das mensagens sobre uma sessão de teste, sem conectar; o do pedido
 confere que o destino é sempre o próprio JID da conta). A whatsmeow está fixada por commit no `go.mod` e no `go.sum`, e a ponte

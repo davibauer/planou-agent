@@ -28,7 +28,8 @@ and nome -> name. Both spellings stay in the normalized config, top level and en
                    and fonte_clusters (text); the teams source's chats_ignorar (a list of chat ids or topic pieces);
                    the whatsapp source's chats and contatos (lists of names or ids; both empty is a warning in mode
                    lista: it reads nothing), modo ("lista" or "todos"), ignorar (list of names or ids), sinais (a
-                   path), anexos (bool) and its numbers (max_anexo_mb, timeout_s, historico_dias, guardar_dias,
+                   path), anexos (bool), notas_proprias (bool: the chat with the own number, notes to self; it reads
+                   even with both lists empty) and its numbers (max_anexo_mb, timeout_s, historico_dias, guardar_dias,
                    max_por_chat, mudo_apos, guardar_candidatas_dias, sob_demanda_msgs up to 200, sob_demanda_dias)
   behaviors        [str]: behaviors loaded by the session, in this order (behaviors/<name>/BEHAVIOR.md). An old name
                    in BEHAVIOR_ALIASES is read as the new one (deduplicated, first position kept) and --validate warns;
@@ -404,7 +405,8 @@ def _teams_source(e, i, err):
 def _whatsapp_source(e, i, err, warn):
     """whatsapp source (PLN0964): the allowlist is chats + contatos, lists of exact names or ids; an empty one reads
     nothing (a warning, so the instance can carry the source before the person fills it in). Mode todos (PLN0972):
-    every chat, filtered by ignorar, the verdicts and the signals file (sinais)."""
+    every chat, filtered by ignorar, the verdicts and the signals file (sinais). notas_proprias (PLN1194): the chat with
+    the own number, in either mode."""
     at = f'"sources"[{i}] (whatsapp)'
     modo = e.get('modo')
     if modo is not None and modo not in ('lista', 'todos'):
@@ -428,7 +430,10 @@ def _whatsapp_source(e, i, err, warn):
         if v is None or v == []: vazias += 1; continue
         if not _strs(v) or not all(x.strip() for x in v):
             err.append(f'{at}: "{k}" precisa ser uma lista de nomes exatos ou ids, sem item vazio')
-    if vazias == 2 and not todos:
+    if e.get('notas_proprias') is not None and not isinstance(e['notas_proprias'], bool):
+        err.append(f'{at}: "notas_proprias" precisa ser true ou false (true traz a conversa da pessoa consigo mesma, '
+                   f'as notas para si, no bloco == WHATSAPP NOTAS)')
+    if vazias == 2 and not todos and e.get('notas_proprias') is not True:
         warn.append(f'{at}: "chats" e "contatos" vazios: a fonte nao le nada ate a lista ser preenchida')
     for k in ('max_anexo_mb', 'timeout_s', 'historico_dias', 'guardar_dias', 'max_por_chat', 'mudo_apos',
               'guardar_candidatas_dias', 'sob_demanda_msgs', 'sob_demanda_dias'):
