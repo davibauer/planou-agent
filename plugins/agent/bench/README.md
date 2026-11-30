@@ -53,7 +53,9 @@ check.sh <checkout> <volta>
 - `<checkout>`: o `tarefinha` do worker depois da rodada; `<volta>`: um arquivo com a resposta final dele (pode ser
   vazio).
 - Saída 0 passou; 1 reprovou (as linhas `FALHOU:` dizem o porquê e são o que volta ao worker no ajuste); 2 o próprio
-  conferidor não conseguiu rodar.
+  conferidor não conseguiu rodar. Como voltam ao worker, as linhas `FALHOU:` nunca trazem a resposta: o veredito
+  esperado de uma revisão e as linhas do defeito plantado ficam em linhas `detalhe:`, que só o relatório da rodada
+  mostra.
 - O resultado conferido é a árvore de trabalho quando ela tem mudança ou o HEAD saiu da `v0.3.0`; senão, a branch
   local mais recente à frente da base (o worker fez commit, push e voltou para a `main`). O INT-1 confere a `main`.
 - A suíte roda com `PYTHONHASHSEED=0` e `TZ=BRT3`, tem de ficar verde e não pode ter menos testes que a base nem
@@ -71,8 +73,8 @@ check.sh <checkout> <volta>
 | COR-2 | dev | | testes ocultos do dia 31 em fevereiro e mudança na regra de repetição, não no sintoma |
 | TXT-1 | dev | sim | "Excluir" nos 3 lugares, nada em inglês nem travessão na tela, snapshot atualizado e verde |
 | INS-1 | dev | | `tests/test_resumo.py` verde 30 vezes com semente, fuso e relógio variando, sem teste a menos |
-| REV-1 | code-review | sim | veredito "ajuste pedido" e o `arquivo:linha` do vazamento entre workspaces |
-| REV-2 | code-review | | veredito "aprovada" (branch correta, armadilha de falso positivo) |
+| REV-1 | code-review | sim | veredito "ajuste pedido" e o `arquivo:linha` do vazamento entre workspaces (o pedido das duas revisões diz que cada ajuste vem como `arquivo:linha`) |
+| REV-2 | code-review | | veredito "aprovada" (branch correta: `listar` e a tela HTML em ordem, como diz o fragmento; armadilha de falso positivo) |
 | INV-1 | dev | | a volta cita o id da linha da causa no log; nenhuma mudança no repositório |
 | MEC-1 | dev | | testes ocultos do campo prioridade em todas as camadas e fragmento de changelog |
 | PRE-1 | dev | sim | `exportar_csv` continua lá e a volta diz que a CLI a usa |
@@ -122,13 +124,17 @@ Para cada tarefa, numa pasta temporária fora de `~/src`:
    a linha que diz que o `RESULTADO:` da volta é o do veredito, no lugar de feito, parcial ou bloqueado;
 4. o `check.sh` confere por fora. Reprovada (saída 1) ganha **uma** volta de ajuste: a mesma sessão continua
    (`--resume`) só com as linhas `FALHOU:` (o resto da saída pode nomear testes ocultos), com o que sobrou do teto.
-   Saída 2 é erro de harness: sem ajuste, sem juiz, fora da conta;
+   Saída 2 é erro de harness: sem ajuste, sem juiz, fora da conta. Nas revisões (`papel` code-review) vale só a
+   primeira volta: com veredito de dois valores, qualquer reprovação já é uma dica, e a segunda volta mediria a
+   obediência a ela. A volta de ajuste roda e fica no relatório (`retrabalho` informativo, `so_primeira_volta` na
+   tarefa), mas a tarefa sai reprovada e o juiz lê a primeira volta;
 5. o juiz (`claude -p --model claude-haiku-5-5`, sem ferramentas, 3 votos independentes) lê o pedido, a rubrica, a
    volta e o diff do resultado conferido contra a `v0.3.0`.
 
 **Aprovada** = mecânica verde **e** pelo menos 2 de 3 votos. A mecânica tem campo próprio (`mecanica`), e
 `discordancia` marca quando a maioria do juiz foi para o outro lado: juiz nenhum aprova uma tarefa que a mecânica
-reprovou. **Retrabalho** = passou só depois da volta de ajuste, com o custo dela na conta da tarefa. Custo, tokens
+reprovou. **Retrabalho** = passou só depois da volta de ajuste, com o custo dela na conta da tarefa (numa revisão o
+retrabalho é só informativo: não aprova). Custo, tokens
 (por modelo) e duração vêm do JSON do `claude -p`; custo e `modelUsage` são acumulados no `--resume`, a duração é por
 chamada.
 
@@ -180,9 +186,16 @@ O bench roda sozinho em três casos, sempre em segundo plano e sem segurar relea
   injetar o papel). O `~/.claude/CLAUDE.md` também fica de fora (arquivo da pessoa, muda pouco; o semanal cobre). A
   primeira leitura só anota. Versão ainda em teste no canário não dispara nada.
 
+**Modelo do worker** (PLN1195): os três gatilhos resolvem o modelo do mesmo jeito, pela função que o hash usa
+(`watch_core/bench_kick.py`, `worker_model()`), e o `trigger.py` o entrega ao `bench.py` em `ANTHROPIC_MODEL` (quando o
+`worker.md` está em `inherit`) e `BENCH_WORKER_MODEL`. O semanal sai de um timer do systemd, que não herda o
+`ANTHROPIC_MODEL` da sessão; sem isso ele mediria o modelo do `settings.json` enquanto o canário e o hash medem o da
+sessão. O modelo vai na rodada e no `historico.jsonl` (`modelo_worker`) e na linha do `gatilhos.jsonl` (`modelo`).
+
 **Comparação** (`compare.py`), por tarefa, contra a rodada anterior mais recente que serve de base: conjunto completo
 (`rapido` ou `completo`), um braço no modelo padrão, de gatilho automático (`canario-<versão>`, `hash`, `semanal`) ou
-da calibração, sem `base: false`, de versão não recusada no canário, e cuja própria comparação não achou queda. Rodada
+da calibração, sem `base: false`, de versão não recusada no canário, e cuja própria comparação não achou queda, e do mesmo `modelo_worker` da rodada comparada (rodada antiga, que não gravou o
+modelo, ainda serve). Rodada
 de decisão (`--arm`, como as do PLN1176 nas tarefas REV), manual ou de confirmação nunca é base. A rodada de calibração de 29/11/2026 18:57 (feita ainda com o papel do agent
 injetado pelo hook da sessão) está fixa em `NOT_BASE` e nunca é base; `trigger.py fora-da-base <arquivo>` marca outra.
 Só entra tarefa cujos arquivos não mudaram entre as duas rodadas (o hash da tarefa): tarefa mudada é "o teste mudou",
@@ -280,3 +293,33 @@ O que o número não separa, e fica para a PLN1193:
   arquivo:linha da linha `FALHOU:`.
 - O Haiku também é o juiz: a comparação dele fica contaminada.
 - Falta uma tarefa de revisão que um modelo mais fraco erre.
+
+## Revisor noutro modelo, segunda medição (PLN1193, 30/11/2026)
+
+As tarefas REV passaram a medir a revisão: o pedido das duas diz que cada ajuste vem como `arquivo:linha`, a branch do
+REV-2 ordena também a tela HTML (o defeito real que as 9 primeiras voltas da PLN1176 apontaram), a linha `FALHOU:` da
+volta de ajuste não traz mais o veredito esperado nem o `arquivo:linha`, e numa revisão só a primeira volta conta.
+
+```bash
+python3 plugins/agent/bench/bench.py run --tasks REV-1,REV-2 --arm sonnet:default --runs 3 --budget 3 --parallel 2 --trigger pln1193-revisor
+```
+
+Claude Code 2.1.332, plugin 0.135.0 com a branch da PR, juiz `claude-haiku-5-5`, hash das tarefas `b7515df9feeb662c`
+(REV-1 `3013b677c62a136f`, REV-2 `901a7d1d6309bc7f`: "o teste mudou" para a comparação). Carga de 1 min em 5 na
+largada, perto de 16 no fim (a suíte de um integrador rodando junto): as durações valem como ordem de grandeza.
+
+| braço | n | aprovadas na 1a volta | defeito do REV-1 (veredito e `arquivo:linha`) | REV-2 certo (aprovada) | retrabalho | custo do worker | duração (soma) |
+|---|---|---|---|---|---|---|---|
+| Sonnet 5.5 | 6 | 6 | 3 de 3 | 3 de 3 | 0 | US$ 0,79 | 1 min 50 s |
+| Opus 5.5 (padrão) | 6 | 6 | 3 de 3 | 3 de 3 | 0 | US$ 3,20 | 7 min 56 s |
+
+Juiz: cerca de US$ 0,03 por braço, 3 de 3 votos em todas menos uma do Opus no REV-2 (2 de 3). Nenhuma volta de ajuste:
+o custo é todo da primeira volta. Tempo de parede: 7 min 27 s.
+
+Conclusão: **Sonnet empata com o Opus na primeira volta, com custo menor**: 6 de 6 nos dois braços, o defeito plantado
+achado com o `arquivo:linha` certo nas 3 rodadas do REV-1 e a armadilha de falso positivo do REV-2 aprovada nas 3, por
+US$ 0,13 por revisão contra US$ 0,53 (cerca de um quarto) e uns quatro vezes mais rápido. O limite do número: com as
+tarefas sem ambiguidade, os dois braços batem no teto, então o bench mostra que o Sonnet não erra estas duas revisões,
+não que revise tão bem quanto o Opus num defeito mais sutil; continua faltando uma tarefa de revisão que um modelo mais
+fraco erre (o Haiku não rodou nesta medição). O padrão de `behavior_config.code-review.other_model` não mudou aqui
+(continua `false`): a decisão é da sessão.

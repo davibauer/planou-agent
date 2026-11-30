@@ -41,12 +41,17 @@ def _read(p, mode='r'):
         return None
 
 
-def worker_model():
-    claude = os.path.join(os.path.expanduser('~'), '.claude')
+def agent_file_model():
+    """The `model:` of worker.md, 'inherit' when it names none."""
     text = _read(worker_file()) or ''
     m = re.match(r'---\n(.*?)\n---', text, re.S)
     fm = re.search(r'^model:\s*(\S+)', m.group(1), re.M) if m else None
-    model = fm.group(1).strip('"\'') if fm else 'inherit'
+    return fm.group(1).strip('"\'') if fm else 'inherit'
+
+
+def worker_model():
+    claude = os.path.join(os.path.expanduser('~'), '.claude')
+    model = agent_file_model()
     if model != 'inherit': return model
     if os.environ.get('ANTHROPIC_MODEL'): return os.environ['ANTHROPIC_MODEL']
     try:

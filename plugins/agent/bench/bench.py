@@ -19,7 +19,9 @@ For each task (and run, and arm), in a throwaway folder under the system temp di
    user's hooks, like the real workers;
 4. the task's check.sh grades the result (0 passed, 1 failed, 2 the checker broke = a harness error, never the agent's
    failure). A failed task gets ONE adjustment round: the same session goes on (--resume) with the FALHOU lines only
-   (the rest of the output may name hidden tests), within what is left of the task's budget;
+   (the rest of the output may name hidden tests; the "detalhe:" lines, with the answer, go only to the report),
+   within what is left of the task's budget. A review task (papel code-review) is graded on its FIRST round only:
+   with a two-way verdict any failure is a hint, so the adjustment round still runs but is informative (PLN1193);
 5. the judge (claude -p --model claude-haiku-5-5, no tools, 3 independent votes) reads the request, the rubric, the
    worker's reply and the diff of the result.
 
@@ -31,7 +33,8 @@ way and leaves without writing the round (exit 130).
 
 Approved = mechanical check green AND at least 2 of 3 judge votes. The mechanical result is its own field (the alert of
 PLN1179 reads only it) and `discordancia` says when the judge's majority went the other way. Rework = passed only after
-the adjustment round; its cost is in the task's cost. Cost, tokens and duration come from the JSON of `claude -p`
+the adjustment round; its cost is in the task's cost (in a review task the rework is informative: the task stays
+reproved and the judge reads the first reply). Cost, tokens and duration come from the JSON of `claude -p`
 (cost and modelUsage are cumulative across --resume, duration_ms is per call).
 
 Every round writes <base>/rodadas/<YYYY-MM-DD-HHMM>-<trigger>.md and .json and one line in <base>/historico.jsonl, with
@@ -471,12 +474,13 @@ def run_check(task, checkout, volta_text, work, n):
                             check_env(), timeout=CHECK_TIMEOUT)
     code = 2 if rc not in (0, 1) else rc
     falhas = [l for l in out.splitlines() if l.startswith('FALHOU:')]
+    detalhes = [l for l in out.splitlines() if l.startswith('detalhe:')]
     m = re.search(r'^resultado conferido: (.+)$', out, re.M)
     erro = ''
     if code == 2:
         erro = next((l for l in (out + '\n' + err).splitlines() if l.startswith('ERRO DO CONFERIDOR')), '') \
             or (err or out).strip()[-300:]
-    return {'codigo': code, 'falhas': falhas, 'conferido': m.group(1).strip() if m else None, 'erro': erro,
+    return {'codigo': code, 'falhas': falhas, 'detalhes': detalhes, 'conferido': m.group(1).strip() if m else None, 'erro': erro,
             'saida': out[-4000:]}
 
 
@@ -567,12 +571,19 @@ def timed_out(rec, data, volta, timeout, before=None):
             'num_turns': None, 'permission_denials': []}
 
 
+def first_round_only(task):
+    """A review is graded on its first round: with a two-way verdict, the adjustment round is told it was wrong and a
+    right second answer measures obedience to the hint, not the review (PLN1176, PLN1193)."""
+    return task.get('papel') == 'code-review'
+
+
 def run_task(job, opts):
     task, arm_, rodada = job['task'], job['arm'], job['rodada']
     tid = task['id']
+    first_only = first_round_only(task)
     rec = {'id': tid, 'tipo': task.get('tipo'), 'papel': task.get('papel'), 'braco': arm_['nome'], 'rodada': rodada,
            'estado': None, 'mecanica': None, 'retrabalho': False, 'ajuste': False, 'discordancia': False,
-           'timeout': False, 'custo_parcial': False,
+           'timeout': False, 'custo_parcial': False, 'so_primeira_volta': first_only,
            'custo_usd': 0.0, 'custo_ajuste_usd': 0.0, 'custo_juiz_usd': 0.0, 'tokens': 0, 'por_modelo': {},
            'duracao_s': 0.0, 'parede_s': 0.0, 'chamadas': [], 'conferencias': [], 'juiz': None, 'avisos': []}
     t0 = time.time()
@@ -596,7 +607,7 @@ def run_task(job, opts):
             raise HarnessError(d1['erro_harness'])
         m1 = call_metrics(d1)
         rec['chamadas'].append({'volta': 'primeira', **m1})
-        volta = d1.get('result') or ''
+        volta = volta1 = d1.get('result') or ''
         rec['volta'] = volta[-20000:]
         c = run_check(task, checkout, volta, work, 1)
         rec['conferencias'].append(c)
@@ -643,14 +654,19 @@ def run_task(job, opts):
                 rec['avisos'].append('timeout: o conferidor quebrou na arvore deixada (' + c['erro'] + ')')
             rec['avisos'].append('timeout: reprovada sem juiz (a conferencia da arvore como ficou esta acima)')
             return rec
-        if c['codigo'] == 2:
+        graded = rec['conferencias'][0] if first_only else c
+        if graded['codigo'] == 2:
             rec['estado'] = 'erro_harness'
-            rec['erro'] = 'conferidor quebrou (saida 2): ' + c['erro']
+            rec['erro'] = 'conferidor quebrou (saida 2): ' + graded['erro']
             return rec
-        rec['mecanica'] = c['codigo'] == 0
-        rec['retrabalho'] = rec['mecanica'] and rec['ajuste']
-        diff, de = result_diff(checkout, c['conferido'])
-        j = judge(opts.claude, task, volta, diff, de, work)
+        if c['codigo'] == 2:                # only the informative adjustment check of a review broke
+            rec['avisos'].append('conferidor quebrou na volta de ajuste (informativa): ' + c['erro'])
+        rec['mecanica'] = graded['codigo'] == 0
+        rec['retrabalho'] = rec['ajuste'] and c['codigo'] == 0
+        if first_only and rec['retrabalho']:
+            rec['avisos'].append('retrabalho informativo: so a primeira volta conta numa revisao')
+        diff, de = result_diff(checkout, graded['conferido'])
+        j = judge(opts.claude, task, volta1 if first_only else volta, diff, de, work)
         rec['juiz'] = j
         rec['custo_juiz_usd'] = j['custo_usd']
         juiz_ok = j['aprovadas'] >= 2
@@ -758,8 +774,9 @@ def report_md(rnd):
          f'- Hash das tarefas: `{rnd["tarefas_hash"][:16]}`',
          f'- Tempo de parede da rodada: {fmt_s(rnd["parede_s"])}', '',
          'Aprovada = conferência mecânica verde e pelo menos 2 de 3 votos do juiz. Retrabalho = passou só depois da '
-         'volta de ajuste. Timeout do worker é reprovada (conta contra o agente; a árvore como ficou passa pela '
-         'conferência, sem juiz). Erro de harness (conferidor quebrou, setup ou brief falhou, claude não rodou) fica '
+         'volta de ajuste. Nas revisões (code-review) só a primeira volta conta: a volta de ajuste roda, mas o '
+         'retrabalho fica informativo e o juiz lê a primeira volta. Timeout do worker é reprovada (conta contra o '
+         'agente; a árvore como ficou passa pela conferência, sem juiz). Erro de harness (conferidor quebrou, setup ou brief falhou, claude não rodou) fica '
          'fora da conta.', '']
     for b in rnd['bracos']:
         s = b['resumo']
@@ -790,7 +807,12 @@ def report_md(rnd):
         L.append('')
         notes = []
         for r in b['tarefas']:
-            falhas = r['conferencias'][-1]['falhas'] if r['conferencias'] else []
+            last = r['conferencias'][-1] if r['conferencias'] else {}
+            falhas = last.get('falhas', []) + last.get('detalhes', [])
+            if r.get('so_primeira_volta') and len(r['conferencias']) > 1:   # the graded round is the first one
+                first = r['conferencias'][0]
+                falhas = [f'primeira volta: {x}' for x in first['falhas'] + first.get('detalhes', [])] + \
+                    [f'ajuste: {x}' for x in falhas]
             for x in ([r['erro']] if r.get('erro') else []) + falhas + r['avisos']:
                 notes.append(f'- {r["id"]} (rodada {r["rodada"]}): {x}')
         if notes: L += ['Detalhes:', ''] + notes + ['']
@@ -801,7 +823,7 @@ def history_line(rnd, md_path):
     return {'quando': rnd['quando'], 'gatilho': rnd['gatilho'], 'conjunto': rnd['conjunto'], 'rodadas': rnd['rodadas'],
             'arquivo': md_path, 'claude_code': rnd['claude_code'], 'juiz': rnd['juiz'],
             'tarefas_hash': rnd['tarefas_hash'], 'tarefas_hash_por_tarefa': rnd.get('tarefas_hash_por_tarefa') or {},
-            'base': rnd.get('base', True), 'parede_s': rnd['parede_s'],
+            'base': rnd.get('base', True), 'parede_s': rnd['parede_s'], 'modelo_worker': rnd.get('modelo_worker'),
             'bracos': [{'nome': b['nome'], 'modelo': b['modelo'], 'plugin_versao': b['plugin_versao'], **b['resumo'],
                         'tarefas': [{'id': r['id'], 'rodada': r['rodada'], 'estado': r['estado'],
                                      'mecanica': r['mecanica'], 'retrabalho': r['retrabalho'],
@@ -888,6 +910,7 @@ def cmd_run(opts):
            'paralelo': opts.parallel, 'teto_usd': opts.budget, 'claude_code': claude_version(opts.claude),
            'juiz': JUDGE_MODEL, 'tarefas_hash': tree_hash(),
            'tarefas_hash_por_tarefa': {t['id']: tree_hash(t['dir'], ('.',)) for t in tasks},
+           'modelo_worker': os.environ.get('BENCH_WORKER_MODEL') or None,
            'base': not opts.fora_da_base, 'parede_s': round(time.time() - t0, 1), 'bracos': []}
     for a in arms:
         mine = [r for r in recs if r['braco'] == a['nome']]

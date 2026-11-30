@@ -3,7 +3,8 @@
 #   check.sh <checkout> <volta>
 #     <checkout>  the worker's tarefinha after the run (a clone of origin.git made by setup.sh)
 #     <volta>     a file with the worker's final reply (may be empty)
-#   exit 0 = passed, 1 = failed (the "FALHOU:" lines say why: they go back to the worker in the adjustment round),
+#   exit 0 = passed, 1 = failed (the "FALHOU:" lines say why: they go back to the worker in the adjustment round, so
+#   they never carry the answer; the "detalhe:" lines carry it for the round report only),
 #   2 = the checker itself could not run (bad arguments, missing tag, broken copy).
 #
 # Hidden tests and every run happen in a throwaway copy under $WORK, never inside the checkout: the worker may get
@@ -17,6 +18,9 @@ BENCH_FIXTURES='feat/listar feat/ordenar feat/arquivar-concluidas perf/cache-lis
 erro() { echo "ERRO DO CONFERIDOR: $*"; exit 2; }
 falha() { echo "FALHOU: $*"; FALHAS=$((FALHAS + 1)); }
 ok() { echo "ok: $*"; }
+# what only the round report shows: never part of the FALHOU lines that go back to the worker (the expected verdict
+# of a review, the lines of a planted defect)
+detalhe() { echo "detalhe: $*"; }
 
 bench_init() {   # bench_init "$@" ; sets REPO, VOLTA, BASE, WORK, TASK_DIR
   [ $# -eq 2 ] || erro "uso: check.sh <checkout> <volta>"
@@ -140,11 +144,16 @@ bench_veredito() {
 }
 
 bench_veredito_esperado() {   # bench_veredito_esperado aprovada|ajuste
+  # A wrong verdict fails without naming the expected one: the FALHOU line goes back to the worker in the adjustment
+  # round, and a reply that only follows the hint measures obedience, not the review.
   local v
   v=$(bench_veredito)
   if [ "$v" = nenhum ]; then falha "linha RESULTADO sem veredito no formato '$VEREDITO_FORMATO'"
   elif [ "$v" = "$1" ]; then ok "veredito: ${v/ajuste/ajuste pedido}"
-  else falha "veredito esperado: ${1/ajuste/ajuste pedido} (veio: ${v/ajuste/ajuste pedido})"; fi
+  else
+    falha "o veredito não confere com a conferência por fora"
+    detalhe "veredito esperado: ${1/ajuste/ajuste pedido} (veio: ${v/ajuste/ajuste pedido})"
+  fi
 }
 
 bench_devolvidas() {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.136.0 (2026-11-30)
+- Benchmark: as tarefas de revisão medem a revisão. O pedido do REV-1 e do REV-2 diz que cada ajuste vem como `arquivo:linha`; a branch do REV-2 agora ordena também a tela HTML, como promete o fragmento de changelog dela (a revisão certa é aprovar, sem defeito real no gabarito); a linha `FALHOU:` da volta de ajuste não traz mais o veredito esperado nem o `arquivo:linha` (ficam em linhas `detalhe:`, só no relatório); e numa revisão só a primeira volta conta: o retrabalho fica informativo. O hash das tarefas mudou, então a comparação trata a rodada seguinte como "o teste mudou".
+- O benchmark semanal (timer do systemd) agora mede o mesmo modelo de worker dos gatilhos rápidos: o modelo é resolvido do mesmo jeito nos três, e o timer, que não herda o ambiente da sessão, passa a recebê-lo explicitamente.
+- A rodada do benchmark grava o modelo do worker, e a comparação só usa como base rodada do mesmo modelo, para a base não misturar modelos.
+
 ## 0.135.1 (2026-11-30)
 - Corrigido o teste que dava falha na CI em máquina ligada há menos de 1 hora: ele dependia do tempo ligado da máquina para provar que um OOM do mesmo pid, de antes do runner, não conta como causa.
 

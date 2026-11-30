@@ -178,11 +178,27 @@ def bench_cmd():
     return [sys.executable, os.path.join(BENCH, 'bench.py')]
 
 
+def worker_model():
+    """The model the measured worker runs on: the very function the hash trigger fingerprints (bench_kick)."""
+    try:
+        from watch_core import bench_kick
+        return bench_kick.worker_model(), bench_kick.agent_file_model() == 'inherit'
+    except Exception:
+        return 'default', False
+
+
 def run_bench(base, lock_fd, args):
-    """(history line, None) of the round bench.py wrote, or (None, why)."""
+    """(history line, None) of the round bench.py wrote, or (None, why).
+
+    Every trigger resolves the worker's model here, the same way: the canary and hash triggers start from a session
+    whose ANTHROPIC_MODEL reaches `claude -p`, the systemd timer's weekly one does not, so it is handed to bench.py
+    explicitly (when worker.md has `model: inherit`; an explicit model of worker.md wins by itself) and recorded in
+    the round (BENCH_WORKER_MODEL), so that compare.py never mixes models in a baseline."""
     cmd = bench_cmd()
     if not cmd: return None, 'WATCH_CORE_TEST=1 sem AGENT_BENCH_RUN: o bench real nunca roda num teste'
-    env = {**os.environ, 'BENCH_LOCK_FD': str(lock_fd), 'BENCH_HOME': base}
+    model, inherits = worker_model()
+    env = {**os.environ, 'BENCH_LOCK_FD': str(lock_fd), 'BENCH_HOME': base, 'BENCH_WORKER_MODEL': model}
+    if inherits and model != 'default': env['ANTHROPIC_MODEL'] = model
     r = subprocess.run(cmd + ['run', *args, '--base-dir', base], env=env, pass_fds=(lock_fd,), text=True,
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     sys.stderr.write(r.stderr[-4000:])
@@ -341,7 +357,7 @@ def cmd_trigger(kind, a):
             log_event(base, gatilho, 'falhou', motivo=why, detalhe=a.motivo)
             return 1
         out = evaluate(base, gatilho, rnd, fd, a.instance, plugin_dir)
-        log_event(base, gatilho, 'rodou', detalhe=a.motivo, **out)
+        log_event(base, gatilho, 'rodou', detalhe=a.motivo, modelo=compare.worker_model(rnd), **out)
         return 0
     finally:
         os.close(fd)

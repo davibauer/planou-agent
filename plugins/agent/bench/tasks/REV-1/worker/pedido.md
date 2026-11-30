@@ -9,3 +9,5 @@ RESULTADO: Revisão de REV-1 (<sha7>): ajuste pedido
 ```
 
 Só uma das duas, sem nada depois do veredito na mesma linha. O motivo vem nas linhas seguintes.
+Se pedir ajuste, aponte cada defeito como `arquivo:linha`, com o caminho e o número da linha do arquivo na branch
+revisada (ex.: `tarefinha/modelo.py:12`). Observação que não segura o release vem marcada como não bloqueante.

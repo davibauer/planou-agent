@@ -9,6 +9,8 @@ The baseline is the most recent EARLIER round that may serve as one (base_ok):
     PLN1176 `--arm` rounds on the REV tasks, gatilho pln1176-revisor and pln1176-revisor-haiku) or a manual one
     measures a question, not the agent as it runs;
   - not marked "base": false (bench.py --fora-da-base) and not listed in NOT_BASE or in the state's `fora_da_base`;
+  - on the same worker model as the round being compared (`modelo_worker`, set by trigger.py from the model the worker
+    really runs on): a round on another model is no baseline; a round that never recorded it (older ones) is taken;
   - not a round whose own comparison found a drop, confirmed or not (its status in the trigger's state): a bad round
     never becomes the yardstick;
   - not of a version that rollout.json refused.
@@ -107,13 +109,19 @@ def base_ok(rnd, statuses=None, excluded=(), refused=()):
     return True, None
 
 
+def worker_model(rnd):
+    """The worker model recorded in the round, None when it did not record one."""
+    return rnd.get('modelo_worker') or None
+
+
 def bases(history, current, statuses=None, excluded=(), refused=()):
     """The rounds that may be a baseline, before `current` (by position: the file is in run order), most recent first,
     at most WINDOW."""
-    key = rid(current)
+    key, mine = rid(current), worker_model(current)
     idx = next((i for i, r in enumerate(history) if rid(r) == key), len(history))
     out = []
     for r in reversed(history[:idx]):
+        if mine and worker_model(r) and worker_model(r) != mine: continue
         if base_ok(r, statuses, excluded, refused)[0]:
             out.append(r)
             if len(out) == WINDOW: break

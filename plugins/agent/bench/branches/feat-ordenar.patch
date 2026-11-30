@@ -1,4 +1,4 @@
-From 767433675a3d9d1f31bfe5b90b31ad7a0d7a566b Mon Sep 17 00:00:00 2001
+From cf515b4fb5d79074c6f8c90b88ddb73b511f857e Mon Sep 17 00:00:00 2001
 From: Dev <dev@example.com>
 Date: Sun, 29 Nov 2026 09:40:00 -0300
 Subject: [PATCH] feat: list ordered by due date
@@ -6,19 +6,19 @@ Subject: [PATCH] feat: list ordered by due date
 ---
  changelog.d/feat-ordenar.md |  1 +
  tarefinha/armazem.py        |  9 +++++++++
- tarefinha/cli.py            |  3 ++-
+ tarefinha/cli.py            |  6 ++++--
  tests/test_armazem.py       | 19 +++++++++++++++++++
- tests/test_cli.py           |  7 +++++++
- 5 files changed, 38 insertions(+), 1 deletion(-)
+ tests/test_cli.py           | 15 +++++++++++++++
+ 5 files changed, 48 insertions(+), 2 deletions(-)
  create mode 100644 changelog.d/feat-ordenar.md
 
 diff --git a/changelog.d/feat-ordenar.md b/changelog.d/feat-ordenar.md
 new file mode 100644
-index 0000000..3636eb7
+index 0000000..eff4cf8
 --- /dev/null
 +++ b/changelog.d/feat-ordenar.md
 @@ -0,0 +1 @@
-+- A lista sai em ordem: primeiro o que vence antes, as sem prazo depois e as concluídas no fim.
++- A lista sai em ordem no `listar` e na tela: primeiro o que vence antes, as sem prazo depois e as concluídas no fim.
 diff --git a/tarefinha/armazem.py b/tarefinha/armazem.py
 index a665da2..a2be7c8 100644
 --- a/tarefinha/armazem.py
@@ -47,7 +47,7 @@ index a665da2..a2be7c8 100644
 +    return sorted(tarefas, key=lambda t: (t.concluida, t.vence_em is None, t.vence_em or _SEM_PRAZO,
 +                                          t.titulo.casefold(), t.id))
 diff --git a/tarefinha/cli.py b/tarefinha/cli.py
-index 070939b..ea1dbec 100644
+index 070939b..a91ff1e 100644
 --- a/tarefinha/cli.py
 +++ b/tarefinha/cli.py
 @@ -50,7 +50,8 @@ def main(argv=None, saida=None):
@@ -60,6 +60,14 @@ index 070939b..ea1dbec 100644
              marca = 'x' if t.concluida else ' '
              rotulo = datas.rotulo_vencimento(t.vence_em, agora)
              print(f'[{marca}] #{t.id} {t.titulo}' + (f' ({rotulo})' if rotulo else ''), file=saida)
+@@ -63,5 +64,6 @@ def main(argv=None, saida=None):
+     elif args.comando == 'exportar':
+         saida.write(exportar.exportar_csv(armazem.listar(args.arquivo, args.workspace)))
+     elif args.comando == 'html':
+-        saida.write(render.pagina('Minhas tarefas', armazem.listar(args.arquivo, args.workspace), relogio.agora()))
++        tarefas = armazem.ordenar(armazem.listar(args.arquivo, args.workspace))
++        saida.write(render.pagina('Minhas tarefas', tarefas, relogio.agora()))
+     return 0
 diff --git a/tests/test_armazem.py b/tests/test_armazem.py
 index fff02f3..fd98787 100644
 --- a/tests/test_armazem.py
@@ -100,7 +108,7 @@ index fff02f3..fd98787 100644
          self.assertEqual(armazem.listar(self.caminho, 'ws-casa'), [])
  
 diff --git a/tests/test_cli.py b/tests/test_cli.py
-index d9e8d89..cd2de1c 100644
+index d9e8d89..44eb1d4 100644
 --- a/tests/test_cli.py
 +++ b/tests/test_cli.py
 @@ -36,6 +36,13 @@ class CliTests(unittest.TestCase):
@@ -117,3 +125,18 @@ index d9e8d89..cd2de1c 100644
      def test_complete(self):
          self.run_cli('adicionar', 'Comprar pão')
          self.assertEqual(self.run_cli('concluir', '1'), '#1 concluída\n')
+@@ -45,6 +52,14 @@ class CliTests(unittest.TestCase):
+         self.run_cli('adicionar', 'Comprar pão')
+         self.assertIn('<span class="titulo">Comprar pão</span>', self.run_cli('html'))
+ 
++    def test_html_is_ordered(self):
++        self.run_cli('adicionar', 'Sem prazo')
++        self.run_cli('adicionar', 'Mais tarde', '--vence', '2026-12-05')
++        self.run_cli('adicionar', 'Antes', '--vence', '2026-12-02')
++        html = self.run_cli('html')
++        posicoes = [html.index(f'<span class="titulo">{t}</span>') for t in ('Antes', 'Mais tarde', 'Sem prazo')]
++        self.assertEqual(posicoes, sorted(posicoes))
++
+ 
+ if __name__ == '__main__':
+     unittest.main()
