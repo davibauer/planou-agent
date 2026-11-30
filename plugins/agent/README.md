@@ -72,7 +72,7 @@ publicação, sincronia de tarefas e pedidos, ferramentas, papel, foco ou heartb
 Um heartbeat respondido sem `moved` (o funcionário voltou para este computador no Planou) apaga o arquivo. O provisionador para o runner (com a marca) do funcionário adotado só pelo `data/planou-moved.json`,
 nunca porque o inventário deixou de listá-lo. O `data/moved.json` é outra coisa: o recibo do `--export` no computador
 de origem, que nada disto lê nem apaga e que nunca para o runner (voltar com `bash runner.sh <instância>` sobe
-normalmente, como o export ensina). Planou sem o campo `moved`, ou erro: nada muda. Limite:
+normalmente, como o export ensina). Planou sem o campo `moved`, ou erro: nada muda; o runner só para com o `moved` explícito (`watch_core.planou moved` saindo 0 com a linha `== MUDOU DE COMPUTADOR`), nunca por erro dessa conferência. O provisionador manda o mesmo `host` no pair e em todo inventário (o Planou guarda o último, o que cobre hostname mudado; um Planou anterior ignora o campo), e o pacote do `--export` nunca leva o `data/planou-moved.json`. Limite:
 um runner fixado pelo canário numa versão anterior só passa pela conferência do start; o laço dele não manda `?host=`
 nem lê o `moved` até a versão fixada ter esta mudança.
 

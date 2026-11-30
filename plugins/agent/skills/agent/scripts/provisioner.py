@@ -301,7 +301,9 @@ class Planou:
                           {'status': status, 'detail': detail})
 
     def inventory(self, items):
-        return self._call('POST', '/provisioner/inventory', {'agents': items})
+        # PLN1216: the hostname of today, the very string the runner sends (heartbeat, ?host=): Planou keeps the last one
+        # told, so a renamed computer still matches its employees' "moved". A Planou before PLN1213 ignores it.
+        return self._call('POST', '/provisioner/inventory', {'agents': items, 'host': socket.gethostname()})
 
     def computer(self, plugin_version):
         """Tells Planou which plugin version runs on this computer (PLN0193: the Time screen shows it)."""
@@ -1986,7 +1988,9 @@ def env_with_key(path, key):
 
 def post_pair(base_url, code, name, os_name, timeout):
     """POST /provisioner/pair (public: the code is the only proof). Returns (status, body)."""
-    data = json.dumps({'code': code, 'name': name, 'os': os_name}).encode()
+    # host (PLN1216): the real hostname, raw as the runner sends it; name is what the screen shows (a Planou before
+    # PLN1213 ignores the field)
+    data = json.dumps({'code': code, 'name': name, 'os': os_name, 'host': socket.gethostname()}).encode()
     req = urllib.request.Request(base_url + '/provisioner/pair', data=data, method='POST')
     req.add_header('Accept', 'application/json')
     req.add_header('User-Agent', USER_AGENT)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.142.0 (2026-11-30)
+- O provisionador manda o hostname real deste computador no pareamento e em todo inventário, o mesmo que o runner já manda no heartbeat. O Planou guarda o último que chega, então um computador que mudou de hostname continua sendo reconhecido na troca de computador; com um Planou anterior nada muda.
+- O runner só para por troca de computador quando o Planou disse isso explicitamente; um erro na conferência local não para mais o runner.
+- O pacote do `--export` não leva mais a marca de troca de computador do Planou (`data/planou-moved.json`), que vale só para o computador de origem.
+
 ## 0.141.0 (2026-11-30)
 - Funcionário levado para outro computador no Planou: o runner deste computador para de vez com `== MUDOU DE COMPUTADOR: <instância> agora roda em <computador>; runner parado aqui`, grava `data/planou-moved.json` e a marca `runner.stopped` (o gancho Stop não religa) e não confirma eventos, para o mesmo agente nunca rodar em dois computadores. O long poll de eventos passa a mandar `?host=`, o mesmo nome que o heartbeat já mandava. O runner pergunta ao Planou ao subir, ao voltar do sono e no começo de cada tick, antes das fontes, então um computador que estava desligado na hora da mudança não roda nada; enquanto o Planou disser que o funcionário mudou, o runner não sobe aqui. Mudar o funcionário de volta para este computador no Planou libera de novo. O provisionador para o runner do adotado que mudou de computador. Precisa do Planou com a troca de computador do adotado; com um Planou anterior nada muda.
 

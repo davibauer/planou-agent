@@ -1325,6 +1325,45 @@
         }
       }
     },
+    "/v1/agent/projects/{key}/goal": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProjectGoalDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/agent/projects/{key}/references": {
       "get": {
         "tags": [
@@ -3851,6 +3890,11 @@
                   "test": {
                     "type": "boolean",
                     "nullable": true
+                  },
+                  "host": {
+                    "type": "string",
+                    "description": "The computer's real hostname, apart from computer (which --name may change); only on responded.",
+                    "nullable": true
                   }
                 }
               }
@@ -4239,6 +4283,11 @@
                       }
                     },
                     "nullable": true
+                  },
+                  "host": {
+                    "type": "string",
+                    "description": "This computer's real hostname (socket.gethostname()) today; optional, kept when told.",
+                    "nullable": true
                   }
                 }
               }
@@ -4343,6 +4392,11 @@
                   },
                   "os": {
                     "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "description": "The computer's real hostname (socket.gethostname()), apart from name; optional.",
+                    "nullable": true
                   }
                 }
               }
@@ -5055,6 +5109,32 @@
             "items": {
               "$ref": "#/components/schemas/AgentProjectEpicDto"
             }
+          }
+        }
+      },
+      "AgentProjectGoalDto": {
+        "required": [
+          "project",
+          "project_id",
+          "max",
+          "goal"
+        ],
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "max": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "goal": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -7407,6 +7487,11 @@
               }
             },
             "nullable": true
+          },
+          "host": {
+            "type": "string",
+            "description": "This computer's real hostname (socket.gethostname()) today; optional, kept when told.",
+            "nullable": true
           }
         }
       },
@@ -7472,7 +7557,8 @@
           "computer",
           "steps",
           "done",
-          "failed"
+          "failed",
+          "origin"
         ],
         "type": "object",
         "properties": {
@@ -7522,6 +7608,14 @@
           },
           "failed": {
             "type": "boolean"
+          },
+          "origin": {
+            "enum": [
+              "created",
+              "adopted"
+            ],
+            "type": "string",
+            "description": "adopted: the employee already ran on a computer; the command takes the instance from the package of its export (--restore)."
           }
         }
       },
@@ -7573,6 +7667,11 @@
           },
           "test": {
             "type": "boolean",
+            "nullable": true
+          },
+          "host": {
+            "type": "string",
+            "description": "The computer's real hostname, apart from computer (which --name may change); only on responded.",
             "nullable": true
           }
         }
@@ -7876,6 +7975,11 @@
           },
           "os": {
             "type": "string"
+          },
+          "host": {
+            "type": "string",
+            "description": "The computer's real hostname (socket.gethostname()), apart from name; optional.",
+            "nullable": true
           }
         }
       },

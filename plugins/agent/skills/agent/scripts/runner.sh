@@ -345,7 +345,7 @@ if eh_runner "$(cat "$D/runner.pid" 2>/dev/null)"; then echo "runner $INST ja ro
 MOVED=$ROOT/data/planou-moved.json; MOVED_HOW=
 mudou() {
   local l
-  l=$(PL moved $MOVED_HOW 2>/dev/null) || l="== MUDOU DE COMPUTADOR: $INST agora roda em outro computador; runner parado aqui"
+  l=$(PL moved $MOVED_HOW 2>/dev/null) && [ "${l#== MUDOU DE COMPUTADOR}" != "$l" ] || return 0   # only the explicit moved stops (PLN1216)
   mkdir -p "$D"; [ -e "$D/runner.stopped" ] || date '+%Y-%m-%dT%H:%M:%S' > "$D/runner.stopped"
   { printf '%s\n' "$l"; echo "EXIT=0 $(date +%H:%M)"; } > "$D/tick.out"
   printf '%s\t%s\n' "$(date +%FT%T)" "$(printf '%s\n' "$l" | head -n 1)" >> "$D/avisos.log"

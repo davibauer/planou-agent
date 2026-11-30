@@ -476,7 +476,7 @@ def export(opts):
         local = os.path.join(work, name)
 
         def build(pk):
-            pk.add_path('instance', 'instance', root_real, skip={'cache', os.path.join('data', 'moved.json')})
+            pk.add_path('instance', 'instance', root_real, skip={'cache', os.path.join('data', 'moved.json'), os.path.join('data', 'planou-moved.json')})
             for label, arc, src, _orig in roots:
                 pk.add_path(label, arc, src, media=media if label == 'workspace' else None)
             for k, c in enumerate(creds):
