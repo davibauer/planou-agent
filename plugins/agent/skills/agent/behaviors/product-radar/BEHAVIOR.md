@@ -39,12 +39,16 @@ Opções em `behavior_config.product-radar`:
 
 ## Quando chega `== RADAR DE PRODUTO ...` (uma vez por semana)
 
-1. `$PR`: mostra os candidatos da semana (sem o que já virou ideia antes), o que o produto já tem (as tarefas abertas e
+1. `$PL objetivo --project <project>` (o `project` das opções; sem ele, só `$PL objetivo`): o Objetivo do projeto,
+   ou "sem objetivo". Depois
+   `$PR`: mostra os candidatos da semana (sem o que já virou ideia antes), o que o produto já tem (as tarefas abertas e
    as fechadas há menos de `known_days` do projeto, pela `/v1`, e o README e o CHANGELOG de `planou_repo`) e quantas
    vagas a semana ainda tem.
 2. Ler os links dos candidatos que parecem bons (só links públicos) e escolher no máximo as vagas da semana: o que
    resolve um problema de quem usa o produto e que ele ainda não tem. Nada que já existe, que já está numa tarefa ou
-   que foi proposto antes.
+   que foi proposto antes. Com objetivo, ele é o primeiro critério: o que serve ao objetivo vai primeiro, o que vai
+   contra ele fica de fora, e o `why` da ideia cita a frase do objetivo que ela atende. Sem objetivo (ou não lido),
+   escolher como antes.
 3. Escrever as ideias num JSON (formato no topo de `scripts/product_radar.py`), cada uma com:
    - o que o concorrente faz, com o link público (`competitor`, `what`, `url`);
    - por que serviria ao produto (`why`);

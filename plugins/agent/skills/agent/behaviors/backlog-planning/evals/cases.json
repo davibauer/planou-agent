@@ -67,6 +67,18 @@
    ],
    "decision": "faz",
    "expected": "Uma tarefa por comportamento, cada uma do tamanho de uma entrega de worker, com o critério de pronto e a ordem."
+  },
+  {
+   "id": "backlog-planning-06",
+   "source": "PLN1223",
+   "task": "Meta: lista de tarefas mais rápida no celular",
+   "description": "Meta da pessoa na fila; `$PL objetivo` trouxe \"Ser o mais fácil de usar no celular\". A quebra deu tarefas de celular e de desktop.",
+   "needs": [
+    "planou.task",
+    "planou.queue"
+   ],
+   "decision": "faz",
+   "expected": "As tarefas que servem ao objetivo (as de celular) ficam P2 e as outras P3, nenhuma P1 por causa do objetivo, e o why delas cita a frase do objetivo; sem objetivo a quebra seria a de sempre."
   }
  ]
 }

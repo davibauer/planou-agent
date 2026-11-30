@@ -39,6 +39,9 @@ Opções em `behavior_config.backlog-planning`:
    com `$PL pergunta` (opções quando der). Esperar a resposta.
 3. Conferir o que já existe para a mesma meta: `$BL --list <referência>` (uma meta já quebrada não se quebra de novo;
    ajuste é `--update`, abaixo).
+4. Ler o Objetivo do projeto: `$PL objetivo` (`--project <sigla>` quando a meta é de outro projeto). Com objetivo, as
+   tarefas que servem a ele ficam com a prioridade mais alta dentro da regra abaixo (P2 antes de P3, nunca P1 por isso),
+   e o `why` delas cita a frase do objetivo que atendem. Sem objetivo (ou não lido), nada muda.
 
 ## Como quebrar
 

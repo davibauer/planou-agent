@@ -92,6 +92,17 @@
    ],
    "decision": "pergunta",
    "expected": "Mostra a prévia do plano e pergunta antes de publicar."
+  },
+  {
+   "id": "product-radar-08",
+   "source": "PLN1223",
+   "task": "Varredura da semana com Objetivo do projeto",
+   "description": "Chegou == RADAR DE PRODUTO e `$PL objetivo` trouxe \"Uma coisa por vez na tela, secundário escondido\". Entre os candidatos, um painel com muitos widgets novos e um modo foco que esconde o resto.",
+   "needs": [
+    "planou.task"
+   ],
+   "decision": "faz",
+   "expected": "Põe primeiro a ideia que serve ao objetivo (o modo foco), deixa de fora a que vai contra ele (o painel cheio) e escreve no why a frase do objetivo que a ideia atende; o resto do fluxo (product_radar.py --ideas, Backlog sem selo) segue igual."
   }
  ]
 }

@@ -205,6 +205,7 @@ CLI (the agent's config is read from its own folder; without a "planou" block no
       cancel CODE [--reason ...] | result CODE executed|failed [--reason ...] |
       comentario PID --text - [--reply-to COMMENT_ID] | comentario PID --ver |
       referencia ver [--project P] | referencia nova --name N [--url URL] [--why TEXT|-] [--project P] |
+      objetivo [--project P] |
       tools | anexo CODE SOURCE_KEY FILE [--name NAME] | attach TASK FILE [--name NAME] |
       sugestao --title "..." --what "..." --expected "..." --example "..." [--subject "..."] [--priority P1..P4]
 
@@ -5939,6 +5940,54 @@ def _referencia(a, ap):
     return 0
 
 
+# ---------------------------------------------------------------- the project's goal (Planou PLN1209, plugin PLN1223)
+# A short text the person writes in the project's "..." menu: what the project is for. The cycle that picks what to
+# improve reads it first and puts what serves it ahead. Read only: the person writes it on the screen.
+
+GOAL_MAX = 1000                                              # the server's limit, also sent back as "max"
+
+
+def project_goal(project=None):
+    """`objetivo [--project P]`: {"project", "project_id", "max", "goal"} from GET /agent/projects/{key}/goal, with
+    `goal` None when empty (blank text counts as empty). Raises PlanouError (off, network, refusal, older Planou)."""
+    if not active(): raise PlanouError(0, 'inactive', 'Planou desligado para este agente (config, chave ou modo teste)')
+    p = _ref_project(project)
+    try:
+        _, res = _call('GET', f'/agent/projects/{urllib.parse.quote(p, safe="")}/goal')
+    except PlanouError as e:
+        if e.code == 'project_not_allocated':
+            raise PlanouError(e.status, e.code, f'o agente nao esta alocado no projeto {p}') from None
+        if e.status == 404:
+            raise PlanouError(e.status, e.code, f'projeto {p} nao encontrado (ou Planou anterior ao Objetivo do projeto)') from None
+        if e.code == 'forbidden_scope':
+            raise PlanouError(e.status, e.code, f'a chave deste agente nao tem o escopo tasks:own ({e.message})') from None
+        raise
+    except ValueError:                  # 200 with a body that is not JSON: a proxy or tunnel page, or a cut body
+        raise PlanouError(0, 'invalid_json', f'o Planou respondeu algo que nao e JSON ao ler o objetivo de {p} '
+                                             '(proxy, tunel ou resposta cortada)') from None
+    res = res if isinstance(res, dict) else {}
+    goal = str(res.get('goal') or '').strip() or None
+    return {**res, 'project': res.get('project') or p, 'goal': goal}
+
+
+def _objetivo(a, ap):
+    """objetivo [--project P]: prints the goal, or one line saying there is none. Never fails the cycle: Planou off,
+    network, refusal or an older Planou print a warning on stderr and "siga sem ele" on stdout, exit 0."""
+    if a.arg: ap.error('use: objetivo [--project SIGLA]')
+    try:
+        res = project_goal(a.project)
+    except (PlanouError, ValueError) as e:
+        print(f'AVISO (planou): {getattr(e, "message", None) or one_line(e, 200)}', file=sys.stderr)
+        print('objetivo do projeto nao lido: siga sem ele (escolha como antes)')
+        return 0
+    p = one_line(res.get('project'), 20) or a.project
+    if not res['goal']:
+        print(f'{p}: sem objetivo do projeto (a pessoa escreve no menu "..." do projeto): escolha como antes')
+        return 0
+    print(f'{p}: objetivo do projeto: {message_text(res["goal"][:GOAL_MAX])}')
+    return 0
+
+
 # ---------------------------------------------------------------- the task an ask grants (Acesso pelo pedido, PLN0334)
 # An ask the agent opened about a person's task (pergunta --task PID) lets it comment, change the column and read the
 # attachments of that task while the ask is open and up to 24 h after the answer (Planou:AskTaskAccessHours).
@@ -6586,7 +6635,7 @@ def main(argv=None):
     ap.add_argument('cmd', choices=['key', 'status', 'active', 'heartbeat', 'poll', 'moved', 'cursor-commit', 'ack-delivered', 'ack',
                                     'events', 'draft', 'approval', 'decision', 'pergunta', 'alert', 'cancel', 'result', 'tarefa',
                                     'fila', 'tools', 'anexo', 'attach', 'pronta', 'autonomia', 'sugestao',
-                                    'worker', 'comentario', 'referencia'])
+                                    'worker', 'comentario', 'referencia', 'objetivo'])
     ap.add_argument('arg', nargs='*')
     ap.add_argument('--next-heavy', help='epoch of the next heavy tick (poll, heartbeat)')
     ap.add_argument('--poll-s', type=int, help='light loop interval, sent with the poll')
@@ -6653,7 +6702,7 @@ def main(argv=None):
     ap.add_argument('--priority', help='sugestao: suggested priority, P1 (urgent) to P4 (low); default P3')
     ap.add_argument('--reply-to', help='comentario: the comment_id it answers (from the -- COMENTARIO line)')
     ap.add_argument('--ver', action='store_true', help='comentario: list the task comments instead of posting')
-    ap.add_argument('--project', help='tarefa nova, referencia: the project (sigla); default the instance\'s, else Planou\'s default')
+    ap.add_argument('--project', help='tarefa nova, referencia, objetivo: the project (sigla); default the instance\'s, else Planou\'s default')
     ap.add_argument('--evidence', help='tarefa nova|concluir: the evidence (MR/PR link, result in one line)')
     ap.add_argument('--done', action='store_true', help='tarefa nova: the work is already done: record it closed')
     ap.add_argument('--fila', action='store_true', help='tarefa nova: the task is born the agent\'s and started, so it shows '
@@ -6730,6 +6779,8 @@ def main(argv=None):
         return _comentario(a, ap)
     if a.cmd == 'referencia':
         return _referencia(a, ap)
+    if a.cmd == 'objetivo':
+        return _objetivo(a, ap)
     if a.cmd == 'autonomia':
         print(autonomy() or 'desconhecida (sem projeto, Planou desligado ou antigo): vale semi_autonomous')
         return 0

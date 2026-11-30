@@ -203,6 +203,11 @@ consegue, sem cada comportamento em `behaviors`:
   pessoa removeu não volta pelo agente (não insistir). Em Mínimo sobem só nome e link; o `--why` fica na máquina.
   Em Mínimo (`confidentiality: minimum`) a referência é só produto público, nunca nome ou link de cliente. Um campo
   que pareça segredo (link com `?token=`, chave, senha) é recusado antes de sair.
+- `$PL objetivo [--project <sigla>]`: o Objetivo do projeto (Planou 0.195), o texto curto que a pessoa escreve no menu
+  "..." do projeto, ou uma linha dizendo que não há. Quem escolhe o que melhorar (o ciclo diário, a revisão semanal,
+  o radar de produto, a quebra de uma meta) lê o objetivo aqui no começo: o que serve a ele vai primeiro, e a escolha
+  cita a frase do objetivo que atende. Sem objetivo, nada muda. Planou fora, sem a rota ou recusando: `AVISO (planou)`
+  e "siga sem ele", saída 0; o ciclo segue como antes.
 - Acesso pelo pedido (Planou 0.84): um pedido aberto pelo agente com `--task <PID>` sobre a tarefa de uma pessoa
   libera só aquela tarefa, enquanto o pedido está aberto e até 24 h depois da resposta, para fechar o ciclo:
   comentar (`$PL comentario`), mudar a coluna com `$PL tarefa estado <PID> "<coluna>"` e ler os anexos com

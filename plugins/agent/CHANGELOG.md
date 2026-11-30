@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.143.0 (2026-11-30)
+- Objetivo do projeto pela linha de comando (Planou 0.195): `objetivo [--project SIGLA]` mostra o texto curto que a pessoa escreve no menu "..." do projeto, ou uma linha dizendo que não há objetivo. Sem `--project`, vale o projeto da instância. Planou fora do ar, sem a rota ou recusando só mostra um aviso e "siga sem ele": o ciclo nunca para.
+- O radar de produto e a quebra de uma meta em backlog leem o objetivo no começo: o que serve a ele vai primeiro, e a ideia ou a tarefa cita a frase do objetivo que atende. Sem objetivo, nada muda.
+
 ## 0.142.0 (2026-11-30)
 - O provisionador manda o hostname real deste computador no pareamento e em todo inventário, o mesmo que o runner já manda no heartbeat. O Planou guarda o último que chega, então um computador que mudou de hostname continua sendo reconhecido na troca de computador; com um Planou anterior nada muda.
 - O runner só para por troca de computador quando o Planou disse isso explicitamente; um erro na conferência local não para mais o runner.
