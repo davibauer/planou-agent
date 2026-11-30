@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.143.3 (2026-11-30)
+- Ata de reunião (meeting-minutes): orientação de gestor, como "desacelerar na due diligence" ou "alinhar isso com o time", vai em Decisões como diretriz e não vira linha na tabela de Ações; ação é tarefa com entrega.
+
 ## 0.143.2 (2026-11-30)
 - O `--export --dry` não soma mais no "Pacote estimado" os caminhos citados no config que não são credencial (uma pasta de vídeos ou de transcripts de vários GB inflava o total). A estimativa agora bate com o que o pacote leva, e a seção "outros caminhos citados" avisa que eles não vão no export nem entram na estimativa, só mostrando o tamanho de cada um.
 
