@@ -696,6 +696,25 @@ python3 skills/agent/scripts/heavy.py --status                    # memória, qu
   runner na conversa, ou o OOM do kernel no `dmesg` com o pid do runner. Sem prova, diz "parado (fim sem sinal; ...)"
   com a pressão como dado. A linha vai uma vez para `cache/planou/warnings.log`, sob a trava do arquivo e com troca
   atômica, sem perder linha de outro processo que escreve ao mesmo tempo. Quem relança continua sendo a sessão.
+- Runner parado pelo Claude Code por falta de memória volta sozinho (`skills/agent/scripts/mem_relaunch.py`, PLN1187).
+  Quem para é o próprio Claude Code: com a máquina quase sem memória e a sessão ociosa, ele encerra as tasks em
+  background com o aviso "stopped because the system is running low on memory" e a nota "não relance sozinho". O gancho
+  Stop e o SKILL.md mandam relançar mesmo assim, e o runner novo espera, vivo e dentro do ciclo, até a memória
+  disponível ficar em pelo menos `AGENT_MEM_RELAUNCH_MIN_AVAIL_MB` (6144) e o `full avg60` de `/proc/pressure/memory`
+  em no máximo `AGENT_MEM_RELAUNCH_MAX_FULL` (5) por `AGENT_MEM_RELAUNCH_READS` (3) leituras seguidas, a cada
+  `AGENT_MEM_RELAUNCH_STEP_S` (30) s. Sem memória até o fim do ciclo, sai com `== RUNNER CICLO` e o próximo continua a
+  mesma espera (`cache/runner/mem_espera`, que o `stop` apaga). Se o processo da espera morre antes (erro do Python, OOM
+  do kernel), o runner anota em `cache/runner/mem_relaunch.err` e espera de novo dentro do mesmo ciclo, sem acordar a
+  sessão. Desiste depois de `AGENT_MEM_RELAUNCH_MAX_S` (7200) s de espera ou na queda seguinte aos
+  `AGENT_MEM_RELAUNCH_MAX_DAY` (3) relançamentos do dia, a 4ª: alerta médio no Planou (`runner_memory`), uma acordada
+  `== MEMORIA NAO LIBEROU (...)` com a memória e o maior processo, e o gancho Stop fica quieto até alguém subir o runner
+  (esse start zera a conta do dia). A queda conta pelo aviso no transcript: o gancho Stop anota em
+  `cache/runner/mem_morte`, e o start lê o transcript da sessão (relançamento antes do fim do turno), achado pelo
+  `cache/planou/transcript.path` com o Planou ligado ou, sem ele (ou com ele apontando para outra sessão), pela sessão
+  do runner (`sessions/<pid>.json`). O start só procura o fim exato do aviso do Claude Code (o texto das instruções não
+  conta) e só nos últimos `AGENT_MEM_RELAUNCH_TAIL_MB` (8) MB do transcript. Fim por outro motivo, inclusive o OOM do kernel, segue como antes.
+  Limites: enquanto espera não há sinal de vida para o Planou, e um runner fixado pelo canário numa versão anterior não
+  espera.
 
 ## Ganchos do plugin
 

@@ -33,7 +33,6 @@ Exit codes: 0 ok; 1 a model failed (file missing, unreadable, index broken); 2 u
 import argparse, fcntl, gzip, json, os, re, signal, sys, tempfile, time, unicodedata
 from collections import Counter, defaultdict
 
-signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 if SCRIPTS not in sys.path: sys.path.insert(0, SCRIPTS)
 from watch_core import fileio   # noqa: E402
@@ -589,6 +588,8 @@ def main(argv=None, extractor=extract_ifc):
 
 
 if __name__ == '__main__':
+    # CLI only: at import time this would change SIGPIPE for the whole importing process (PLN1191)
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     try:
         sys.exit(main())
     except KeyboardInterrupt:

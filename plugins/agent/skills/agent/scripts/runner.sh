@@ -150,6 +150,7 @@ if [ "$2" = stop ]; then
   # a stop that lasts (PLN0383): the session's Stop hook (stop_guard.py) never asks to relaunch a runner stopped on
   # purpose, from the session, from another terminal or by the provisioner (Desligar); the next start clears it
   mkdir -p "$D" && date '+%Y-%m-%dT%H:%M:%S' > "$D/runner.stopped"
+  rm -f "$D/mem_espera"   # PLN1187: a stop ends a wait for the memory too (the next start begins as usual)
   p=$(cat "$D/runner.pid" 2>/dev/null)
   alvos=$( { eh_runner "$p" && same_home "$p" && echo "$p"; runners; } | sort -un | tr '\n' ' ')
   if [ -z "${alvos// }" ]; then rm -f "$D/runner.pid"; echo "runner $INST ja estava parado"; exit 0; fi
@@ -620,6 +621,80 @@ cycle_out() {   # no Planou call: nothing was delivered, nothing to acknowledge;
   echo '== RUNNER CICLO (relancar sem tratar)'
   exit 0
 }
+
+# PLN1187 (mem_relaunch.py): Claude Code stops the background tasks of an idle session when the machine is critically low
+# on memory ("stopped because the system is running low on memory", with a note not to start them again), and the agent
+# stayed down until the person asked. The session now relaunches as always (the Stop hook says so) and this start waits
+# for the memory, alive and within the cycle: `mem_relaunch.py gate` says GO (no such death: the start of always), WAIT
+# (the memory is not back: `mem_relaunch.py wait` polls it; back = go on, the end of the cycle = `== RUNNER CICLO` and
+# the next runner goes on waiting) or GIVEUP (2 h of waiting, or the 4th drop of the day: 3 relaunches a day): a medium
+# alert in Planou and one wake `== MEMORIA NAO LIBEROU (...)`, after which the Stop hook stays quiet until someone starts
+# the runner.
+mem_desiste() {   # $1 = ref of the episode, $2 = why (with the memory and the largest process)
+  [ "$planou" = 1 ] && PL alert --literal-title --title "runner de $INST parado: a memoria nao liberou" --severity medium \
+    --code runner_memory --ref "$1" --context "O Claude Code parou o runner de $INST por falta de memoria e ele desistiu de esperar: $2. Relance quando a memoria voltar: FIRST_NOW=0 bash runner.sh $INST." \
+    >/dev/null 2>> "$D/planou.err"
+  printf '%s\t%s\n' "$(date +%FT%T)" "memoria nao liberou, runner parado: $2" >> "$D/avisos.log"
+  printf '%s\t%s\t%s\t%s\n' "$(date +%FT%T)" memoria 0 "$(cycle_elapsed)" >> "$D/metricas.tsv"
+  { echo "== MEMORIA NAO LIBEROU ($2)"
+    echo "-- o Claude Code parou o runner por falta de memoria e ele desistiu de esperar. Diga ao usuario em uma linha (com o maior processo) e nao relance ate ele pedir; alerta aberto no Planou."
+  } > "$D/tick.tmp"
+  acorda 0
+}
+MEM_TAIL_MB=${AGENT_MEM_RELAUNCH_TAIL_MB:-8}; case "$MEM_TAIL_MB" in ''|*[!0-9]*|0) MEM_TAIL_MB=8;; esac
+mem_transcript() {   # the session transcript: the pump's transcript.path, else by this runner's session (no Planou)
+  local t f; t=$(cat "$TPATH" 2>/dev/null)
+  # Planou turned off or inactive: the pump stopped and its transcript.path may name an older session's transcript
+  [ -n "$SID" ] && [ "${t##*/}" != "$SID.jsonl" ] && t=
+  if [ -z "$t" ] && [ -n "$SID" ]; then
+    for f in "${SDIR%/sessions}"/projects/*/"$SID.jsonl"; do [ -f "$f" ] && { t=$f; break; }; done
+  fi
+  printf '%s' "$t"
+}
+mem_tocou() {   # cheap first: a mark of an episode, or the notice's own end (no instruction text has it) in the tail of $1
+  [ -e "$D/mem_espera" ] || [ -e "$D/mem_morte" ] || [ -e "$D/mem_desistiu" ] && return 0
+  [ -n "$1" ] && [ -f "$1" ] && grep -qF 'running low on memory</summary>' < <(tail -c "$(( MEM_TAIL_MB << 20 ))" "$1" 2>/dev/null)
+}
+mem_espera() {
+  local kind ref txt lim rc t mortes=0
+  t=$(mem_transcript)
+  mem_tocou "$t" || return 0
+  fg_wait env PYTHONPATH="$S" timeout 30 python3 "$S/mem_relaunch.py" gate "$ROOT" "$INST" "$t" > "$D/mem_gate.out" 2>> "$D/mem_relaunch.err"
+  kind=; ref=; txt=; read -r kind ref txt < "$D/mem_gate.out" 2>/dev/null
+  case "$kind" in
+    WAIT) ;;
+    GIVEUP) mem_desiste "$ref" "$txt";;
+    *) [ -n "$txt" ] && printf '%s\t%s\n' "$(date +%FT%T)" "$txt" >> "$D/avisos.log"; return 0;;
+  esac
+  printf '%s\t%s\n' "$(date +%FT%T)" "$txt" >> "$D/avisos.log"
+  while :; do
+    env PYTHONPATH="$S" python3 "$S/mem_relaunch.py" wait "$ROOT" "$INST" > "$D/mem_gate.out" 2>> "$D/mem_relaunch.err" & FG=$!
+    rc=125   # 125 = the cycle ended with the wait still on; the wait itself ends with 0 (back) or 4 (gave up)
+    while :; do   # in slices of STEP: a session gone (closed, or killed by the same lack of memory) ends the wait at once
+      lim=$(( CYCLE_S - $(cycle_elapsed) )); [ "$lim" -lt 1 ] && break
+      [ "$lim" -gt "$STEP" ] && lim=$STEP
+      if espera "$FG" "$lim"; then rc=$ESPERA_RC; break; fi
+      sessao_viva || fecha_sessao
+    done
+    case "$rc" in 0|4|125) break;; esac
+    # an early death (a traceback, a kernel OOM kill = 137) is no end of the cycle: leaving now would wake the session
+    # for a relaunch that dies the same way, a turn of the model per round. Wait one slice and start the wait again,
+    # within this cycle; the gate's 2 h cap still ends the episode at the next start.
+    mortes=$(( mortes + 1 ))
+    printf '%s\t%s\n' "$(date +%FT%T)" "mem_relaunch.py wait morreu cedo (saida $rc, vez $mortes): espera de novo" >> "$D/mem_relaunch.err"
+    FG=; lim=$(( CYCLE_S - $(cycle_elapsed) )); [ "$lim" -gt "$STEP" ] && lim=$STEP
+    [ "$lim" -lt 1 ] && break
+    sleep "$lim" & SONO=$!; wait "$SONO" || kill "$SONO" 2>/dev/null; SONO=   # a trapped signal cuts it at once
+    sessao_viva || fecha_sessao
+  done
+  FG=; ref=; txt=; read -r ref txt < "$D/mem_gate.out" 2>/dev/null
+  case "$rc" in
+    0) printf '%s\t%s\n' "$(date +%FT%T)" "memoria voltou depois de $ref min ($txt): runner segue" >> "$D/avisos.log";;
+    4) mem_desiste "$ref" "$txt";;
+    *) cycle_out;;   # still waiting at the end of the cycle (the EXIT trap takes the wait down); the next runner goes on
+  esac
+}
+mem_espera
 
 while true; do
   sem_copia

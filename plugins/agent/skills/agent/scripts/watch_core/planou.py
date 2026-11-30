@@ -47,7 +47,8 @@ from the command line follow the same rule (PLN0741, PLN0743, PLN0759): under "m
 up (the title of pergunta, decision, approval, alert and draft is neutral, options are "Opção A/B", an approval's verb
 is "executar uma ação", a draft's recipient "destinatário omitido" and its text stays here, and the --reason of cancel
 and result stays here); fixed labels go up (approval --type, alert --code and --severity, draft --channel). Only
-`alert --literal-title` keeps a title the plugin writes itself: tick_stuck as written, a rollout alert's fixed head.
+`alert --literal-title` keeps a title the plugin writes itself: tick_stuck and runner_memory as written, a rollout
+alert's fixed head.
 A work-watch instance
 without "live": true in its config is in test mode: nothing is sent.
 
@@ -3841,6 +3842,8 @@ QUESTION_LABEL = 'Pergunta do agente'
 
 # PLN0747: the only title --literal-title keeps under "minimum": the runner's tick_stuck alert (instance, minutes, command)
 LITERAL_TITLE = re.compile(r'^tick de [A-Za-z0-9._-]+ preso \([0-9]+ min\): relance com runner\.sh [A-Za-z0-9._-]+ stop e depois start$')
+# PLN1187: and the runner's give-up on the memory (runner_memory), instance only
+MEMORY_TITLE = re.compile(r'^runner de [A-Za-z0-9._-]+ parado: a memoria nao liberou$')
 
 
 # PLN0759: the canary's refused-version alert (rollout): under "minimum" only its fixed head goes up (version, plugin,
@@ -3859,6 +3862,7 @@ def _literal_title(code, title):
     head of a rollout alert; None for anything else (the neutral title then)."""
     t = str(title or '')
     if code == 'tick_stuck' and LITERAL_TITLE.fullmatch(t): return t
+    if code == 'runner_memory' and MEMORY_TITLE.fullmatch(t): return t
     m = ROLLOUT_TITLE.fullmatch(t) if code == 'rollout' else None
     return m.group(1) if m else None
 

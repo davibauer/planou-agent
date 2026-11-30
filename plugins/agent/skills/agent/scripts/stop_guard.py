@@ -24,6 +24,10 @@ or a dead runner.pid with the pressure high now) is logged once in cache/planou/
 keep the block quiet, and the block says "parado por falta de memoria (...)" only with evidence of the cause (PLN1048:
 the harness notice "running low on memory" for the last background launch of the runner in this transcript, or a
 kernel OOM kill of its pid); without it "parado (fim sem sinal; <the pressure>)".
+PLN1187: with that evidence the block also says to relaunch despite the harness note ("Do not start it again on your
+own"): the user asked for the automatic relaunch, and the runner itself waits for the memory (mem_relaunch.py). The
+harness notice is noted in cache/runner/mem_morte for the runner's start; after the runner gave up waiting
+(cache/runner/mem_desistiu, == MEMORIA NAO LIBEROU) the hook stays quiet until someone starts it.
 Against a loop: never with stop_hook_active (the model already got the block in this turn), and after a block that
 did not bring the runner up (no Stop saw it alive since), not again for BACKOFF_S. Any error: exit 0 and no output (a
 broken hook must never stop a session).
@@ -108,28 +112,35 @@ def runner_alive(inst, rdir):
     return False
 
 
-def runner_launches(transcript, inst):
+def runner_launches(transcript, inst, ids=None):
     """(started, last, last_id): a background start of `runner.sh <inst>` was seen, the last runner.sh command for it
-    ('start', 'stop' or None) and the tool_use id of the last background start."""
+    ('start', 'stop' or None) and the tool_use id of the last background start. ids (a set): gets the tool_use id of
+    every background start (mem_relaunch.py ties a task notification to a launch of the runner by it)."""
     if not isinstance(transcript, str) or not os.path.isfile(transcript): return False, None, None
+    with open(transcript, 'rb') as f: return launches_in(f, inst, ids)
+
+
+def launches_in(lines, inst, ids=None):
+    """runner_launches over raw transcript lines (mem_relaunch.py passes only the tail of the transcript)."""
     cmd_re = re.compile(r'runner\.sh[\'"]?\s+[\'"]?' + re.escape(inst) + r'[\'"]?(?=\s|$|[;&|)])([^;&|\n]*)')
     started, last, last_id = False, None, None
-    with open(transcript, 'rb') as f:
-        for raw in f:
-            if b'runner.sh' not in raw or b'tool_use' not in raw: continue
-            try: e = json.loads(raw)
-            except ValueError: continue
-            content = (e.get('message') or {}).get('content') if isinstance(e, dict) else None
-            for c in content if isinstance(content, list) else []:
-                if not isinstance(c, dict) or c.get('type') != 'tool_use' or c.get('name') != 'Bash': continue
-                inp = c.get('input') or {}
-                for m in cmd_re.finditer(str(inp.get('command') or '')):
-                    rest = m.group(1).split()
-                    if rest and rest[0] in ('stop', '--stop', '--parar'): last = 'stop'
-                    elif rest and rest[0] == '--status': continue
-                    else:
-                        last = 'start'
-                        if inp.get('run_in_background') is True: started, last_id = True, c.get('id')
+    for raw in lines:
+        if b'runner.sh' not in raw or b'tool_use' not in raw: continue
+        try: e = json.loads(raw)
+        except ValueError: continue
+        content = (e.get('message') or {}).get('content') if isinstance(e, dict) else None
+        for c in content if isinstance(content, list) else []:
+            if not isinstance(c, dict) or c.get('type') != 'tool_use' or c.get('name') != 'Bash': continue
+            inp = c.get('input') or {}
+            for m in cmd_re.finditer(str(inp.get('command') or '')):
+                rest = m.group(1).split()
+                if rest and rest[0] in ('stop', '--stop', '--parar'): last = 'stop'
+                elif rest and rest[0] == '--status': continue
+                else:
+                    last = 'start'
+                    if inp.get('run_in_background') is True:
+                        started, last_id = True, c.get('id')
+                        if ids is not None and isinstance(last_id, str): ids.add(last_id)
     return started, last, last_id
 
 
@@ -148,14 +159,22 @@ def harness_low_memory(transcript, inst):
     (a notice about an earlier launch says nothing about this end). Raw bytes of a line, not its JSON shape. The id
     counts only inside the notice's <tool-use-id> tag, with the whole phrase: the launch's own tool_use line also has
     the id, beside free text (description, the assistant's words) such as "relaunch runner (stopped: low on memory)"."""
+    return HARNESS_TEXT if reaped_launch(transcript, inst) else None
+
+
+HARNESS_TEXT = 'o Claude Code parou o runner: system is running low on memory'
+
+
+def reaped_launch(transcript, inst):
+    """The tool_use id of the last background launch of the runner when the harness notice "running low on memory"
+    names it (harness_low_memory), else None."""
     try:
         _, _, tid = runner_launches(transcript, inst)
         if not isinstance(tid, str) or not tid: return None
         key = b'<tool-use-id>' + tid.encode() + b'</tool-use-id>'
         with open(transcript, 'rb') as f:
             for raw in f:
-                if LOW_MEMORY in raw and key in raw:
-                    return 'o Claude Code parou o runner: system is running low on memory'
+                if LOW_MEMORY in raw and key in raw: return tid
     except (OSError, ValueError): pass
     return None
 
@@ -190,6 +209,12 @@ def main():
         return
     if os.path.exists(os.path.join(rdir, STOPPED)): return   # stopped on purpose, here or outside the session
     mem = memory_death(root, rdir, inst, hook.get('transcript_path'))   # logged once, before any rule below keeps the block quiet
+    # PLN1187: the runner gave up waiting for the memory (== MEMORIA NAO LIBEROU, an alert in Planou): the person decides
+    try: import mem_relaunch
+    except Exception: mem_relaunch = None
+    if mem_relaunch and os.path.exists(os.path.join(rdir, mem_relaunch.GAVE_UP)): return
+    reaped = reaped_launch(hook.get('transcript_path'), inst)
+    if reaped and mem_relaunch: mem_relaunch.note_reap(rdir, reaped)   # for the runner's start, before the rules below
     if hook.get('stop_hook_active'): return
     try:
         if time.time() - os.path.getmtime(mark) < BACKOFF_S: return
@@ -199,11 +224,16 @@ def main():
     with open(mark, 'w') as f:
         json.dump({'blocked_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'session_id': hook.get('session_id')}, f)
     runner = os.path.join(HERE, 'runner.sh')
+    if reaped and not (mem or '').startswith('por falta de memoria'): mem = f'por falta de memoria ({HARNESS_TEXT})'
     why = f' {mem}' if mem else ''
+    waits = bool(mem_relaunch and reaped)   # the runner waits only for this cause (a kernel OOM kill starts as before)
     print(json.dumps({'decision': 'block', 'reason': (
         f'runner da instancia {inst} parado{why}: relance agora com `FIRST_NOW=0 bash {runner} {inst}` '
         f'(Bash com run_in_background), em uma linha e mais nada. Se uma acordada do runner ainda estiver para '
         f'tratar, trate depois de relancar, como sempre (a saida fica em {rdir}/tick.out).'
+        + (f' Relance mesmo com a nota do Claude Code de nao relancar: o usuario pediu o relancamento automatico, e o '
+           f'runner espera sozinho a memoria voltar ({mem_relaunch.criteria()}) antes de seguir; se nao voltar, ele '
+           f'desiste com == MEMORIA NAO LIBEROU e alerta no Planou.' if waits else '')
         + (' Job pesado (build, teste, render) so pelo heavy.py, que espera a memoria voltar.' if mem else ''))}))
 
 
