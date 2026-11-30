@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.135.1 (2026-11-30)
+- Corrigido o teste que dava falha na CI em máquina ligada há menos de 1 hora: ele dependia do tempo ligado da máquina para provar que um OOM do mesmo pid, de antes do runner, não conta como causa.
+
 ## 0.135.0 (2026-11-30)
 - Benchmark dos agentes roda sozinho (PLN1179): o conjunto rápido em segundo plano depois que o canário libera uma versão do plugin agent e quando muda o `~/.claude/agents/worker.md` ou o modelo do worker (no máximo um rápido por dia somando os dois; o que fica de fora só é anotado), e o completo toda semana por um timer de usuário que o provisionador instala. O canário continua decidindo exatamente como antes e não espera pelo bench.
 - A rodada é comparada por tarefa com a última que serve de base; quando cai (menos tarefas aprovadas na conferência mecânica, ou tokens ou duração 30% acima da mediana), as tarefas que caíram rodam de novo uma vez e só a queda que se repete vira `alert --code bench` no Planou, uma vez por queda. A calibração de 29/11 18:57 nunca serve de base.
