@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.143.2 (2026-11-30)
+- O `--export --dry` não soma mais no "Pacote estimado" os caminhos citados no config que não são credencial (uma pasta de vídeos ou de transcripts de vários GB inflava o total). A estimativa agora bate com o que o pacote leva, e a seção "outros caminhos citados" avisa que eles não vão no export nem entram na estimativa, só mostrando o tamanho de cada um.
+
 ## 0.143.1 (2026-11-30)
 - Funcionário que muda de computador não perde mais um evento do Planou: o laço leve só confirma a mensagem (ou a tarefa da fila, o comentário com @) já entregue quando nenhum evento anterior a ela (mudança de tarefa, resposta a pedido, alerta visto, papel editado) está esperando o tick pesado. Antes, a confirmação de uma mensagem levava junto o que o runner só tinha lido; se o Planou dissesse "mudou de computador" antes do tick pesado, o computador novo começava depois disso e esses eventos se perdiam. Agora o Planou entrega de novo ao computador novo tudo que este não aplicou. Efeitos: a marca de entregue de uma mensagem que chega logo depois de um desses eventos espera o próximo tick pesado, e uma mensagem que a sessão antiga já viu antes da mudança pode aparecer de novo no computador novo.
 

@@ -651,7 +651,8 @@ def inventory(raw, errors=()):
            'pinned': pinned_group(raw, texts)}
     d, c = inv['desktop'], inv['credentials']
     total = inv['config']['bytes']
-    total += sum(e.get('bytes') or 0 for e in c['cited'] if e.get('exists'))   # hidden ones never exist
+    # only the credentials go in the package (export_pack): the other cited paths are listed, never counted
+    total += sum(e.get('bytes') or 0 for e in c['cited'] if e['credential'] and e.get('exists'))   # hidden ones never exist
     total += sum(e.get('bytes') or 0 for e in c['machine'])
     if d['workspace']: total += d['workspace'].get('bytes') or 0
     if d['memory'].get('exists') and not d['memory']['in_workspace']: total += d['memory'].get('bytes') or 0
@@ -714,7 +715,7 @@ def render(inv):
         st = _size(e) if e.get('exists', True) else 'NÃO EXISTE aqui'
         L.append(f'  {e["what"]}: {show(e["path"])}  {st}  ({e["why"]})')
     if others:
-        L.append('  outros caminhos citados no config (decidir se vão):')
+        L.append('  outros caminhos citados no config (não vão no export nem entram na estimativa; decidir se vão à parte):')
         for e in others:
             if e.get('hidden'): L.append(f'    {e["key"]}: valor não mostrado (não é um caminho que exista aqui)'); continue
             st = 'disco não respondeu' if e.get('stuck') else _size(e) if e['exists'] else 'não existe aqui'
