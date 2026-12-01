@@ -146,7 +146,7 @@ agents (`DEVOLVIDA`, back to this agent's dev column); the `-- AJUSTE PEDIDO <PI
 agent, or the person in its review column) waits for the slot like any ask, comes back as `-> RETRABALHO (ajuste
 pedido)` and is delivered with `fila handoff` (an in_review to a next column of the same owner is no handoff), so the
 review comes again to a new worker. `fila done` of such a task warns (stderr, not a refusal) when no worker of role
-other (`fila worker-start --role other`) was opened for it after it reached the column.
+review (`fila worker-start --role review`, the code review) or other (the QA) was opened for it after it reached the column.
 Owner by role (Planou PLN0284): a column may be owned by a role (`owner_role` in the project's states) instead of an
 agent. The heartbeat declares the agent's `roles` with the capabilities: the roles of its behaviors (ROLE_OF_BEHAVIOR:
 delegate-to-worker dev, code-review code-review, qa qa, batch-release release) or "planou.roles" of its config, which replaces
@@ -178,9 +178,9 @@ session answers by comment, `comentario PID --text - [--reply-to COMMENT_ID]` (P
 reads the thread with `comentario PID --ver` (GET); answering is not taking the task. 403 not_your_task: the task is
 not the agent's and nobody called it there.
 Workers in progress (Planou "Workers agora", PLN0220): `fila worker-start <PID> [--task PID2 ...] --role
-dev|integrator|other --label TEXT` registers a worker right after the session starts it (POST /agent/workers) and prints
+dev|integrator|review|other --label TEXT` registers a worker right after the session starts it (POST /agent/workers) and prints
 its key (kept in cache/planou/workers.json); `fila worker` with the same key (`--key`, or the one open here for the task
-and role) closes it with the delivery; `worker end KEY --result ...` closes one without a delivery (no task, role other);
+and role) closes it with the delivery; `worker end KEY --result ...` closes one without a delivery (no task, role review or other);
 `worker ping KEY [--label ...]` is the PATCH (sign of life). The heavy tick of a new session closes the ones left open by
 a session that died without session_closed (`-- WORKER INTERROMPIDO`).
 
@@ -196,7 +196,7 @@ CLI (the agent's config is read from its own folder; without a "planou" block no
       fila ver | fila started|in_review|done|blocked|handoff [PID] [--pr-url URL] [--no-code] [--final] [--note TEXT|-] [--ask-first ACTION[,ACTION]] [--estimate-h H] [--remaining-h H] [--pr-checks passed|failed|running] [--self-review TEXT|-] [--changes ARQ [--repo DIR] [--base REF] [--head REF]] |
       fila tempo [PID] --remaining-h H [--estimate-h H] | fila refinar [PID] --note TEXT|- |
       fila worker PID --role dev|integrator --tokens N --steps N --duration-ms N --result feito|parcial|falhou [--model M] [--key K] [--phases-from ARQ] |
-      fila worker-start PID [--task PID2 ...] --role dev|integrator|other --label TEXT |
+      fila worker-start PID [--task PID2 ...] --role dev|integrator|review|other --label TEXT |
       worker start [PID ...] --role R --label TEXT | worker ping KEY [--label TEXT] [--task PID ...] |
       worker end KEY --result feito|parcial|falhou | worker ver |
       pronta CODE|PID "motivo" [--self] | pronta CODE|PID - | autonomia |
@@ -2087,11 +2087,11 @@ def own_cycle_ask(a, project=None, now=None):
 
 
 def review_worker_after(ref, since):
-    """True when a worker of role other was opened for this task (`fila worker-start --role other`) after `since` (when
+    """True when a worker of role review (or other, the old way) was opened for this task (`fila worker-start --role review`) after `since` (when
     the task reached the own review or QA column): the independent worker that `fila done` stands for."""
     refs = {_norm_ref(x) for x in ref if x}
     for v in _workers()['workers'].values():
-        if (isinstance(v, dict) and v.get('role') == 'other' and (v.get('started_at') or '') >= (since or '')
+        if (isinstance(v, dict) and v.get('role') in ('other', 'review') and (v.get('started_at') or '') >= (since or '')
                 and refs & {_norm_ref(t) for t in v.get('tasks') or []}):
             return True
     return False
@@ -3511,7 +3511,10 @@ def worker_delivery(ref, role, tokens, steps, duration_ms, result, model=None, n
     also out of the key. A Planou without the field ignores it (unknown JSON members are skipped)."""
     if not ref: raise PlanouError(0, 'which_task', 'diga a tarefa (PID)')
     r = DELIVERY_ROLES.get(str(role or '').strip().lower())
-    if not r: raise PlanouError(0, 'role', '--role: dev ou integrator')
+    if not r:
+        if WORKER_ROLES.get(str(role or '').strip().lower()):
+            raise PlanouError(0, 'role', f'--role {role}: a entrega so aceita dev ou integrator; feche este worker com `worker end KEY --result ...`')
+        raise PlanouError(0, 'role', '--role: dev ou integrator')
     res = DELIVERY_RESULTS.get(str(result or '').strip().lower())
     if not res: raise PlanouError(0, 'result', '--result: feito, parcial ou falhou')
     body = {'role': r, 'result': res, 'tokens': _count('tokens', tokens, 10 ** 12), 'steps': _count('steps', steps, 10 ** 6),
@@ -3563,7 +3566,10 @@ def worker_delivery(ref, role, tokens, steps, duration_ms, result, model=None, n
 # (cache/planou/sessions_seen.json, kept by the runner's transcript pump and by the reap); any other session gets one
 # line in warnings.log and the worker stays open.
 
-WORKER_ROLES = {'dev': 'dev', 'integrator': 'integrator', 'integrador': 'integrator', 'other': 'other', 'outro': 'other'}
+WORKER_ROLES = {'dev': 'dev', 'integrator': 'integrator', 'integrador': 'integrator', 'review': 'review',
+                'code-review': 'review', 'revisao': 'review', 'other': 'other', 'outro': 'other'}
+# The roles with no delivery route (POST /agent/tasks/{id}/deliveries takes dev and integrator only): they close with
+# `worker end`.
 WORKER_KEY = re.compile(r'^[A-Za-z0-9._:-]{1,200}$')
 WORKER_TASKS_MAX = 20
 WORKERS_KEEP = timedelta(days=7)
@@ -3667,14 +3673,36 @@ def _new_worker_key(sid, tasks):
     return f'{head}:{task}:{secrets.token_hex(3)}'
 
 
+def _role_refused(e):
+    """The refusal (400/422) is about the worker's `role`: a Planou older than the review role."""
+    if e.status not in (400, 422): return False
+    fields = list(e.fields or [])
+    if fields: return all(f == 'role' or f.startswith(('role[', 'role.')) for f in fields)
+    return 'role' in str(e.code or '') or bool(re.search(r'\brole\b', str(e.message or '')))
+
+
+def _worker_open(v):
+    """POST /agent/workers for the local worker v. A Planou that refuses the role review (400/422 about `role`) gets the
+    same worker as role other (v['role'] changes here too, so the reads of "other" keep working); returns the warning
+    line of that fallback, else None. Any other refusal raises."""
+    try:
+        _call('POST', '/agent/workers', _worker_body(v))
+        return None
+    except PlanouError as e:
+        if v.get('role') != 'review' or not _role_refused(e): raise
+    v['role'] = 'other'
+    _call('POST', '/agent/workers', _worker_body(v))
+    return 'este Planou ainda nao tem o papel review: worker aberto como other'
+
+
 def worker_start(tasks, role, label, now=None):
     """`fila worker-start` / `worker start`: registers a worker the session just started (tasks: pid, task_id or
-    source_key, 0 to 20; role dev, integrator or other; label: what it is doing, one line). Returns (key, warning):
+    source_key, 0 to 20; role dev, integrator, review or other; label: what it is doing, one line). Returns (key, warning):
     the key is always kept here, so the delivery or `worker end` finds it even when Planou is off, old or down (the
     warning says so). A refusal by Planou (422: a task that is not the agent's, a bad label) raises PlanouError and
     keeps nothing."""
     r = WORKER_ROLES.get(str(role or '').strip().lower())
-    if not r: raise PlanouError(0, 'role', '--role: dev, integrator ou other')
+    if not r: raise PlanouError(0, 'role', '--role: dev, integrator, review ou other')
     lab = clean_text(label or '', 200)
     if not lab: raise PlanouError(0, 'label', '--label: o que o worker esta fazendo, numa linha')
     refs, seen = [], set()
@@ -3693,7 +3721,7 @@ def worker_start(tasks, role, label, now=None):
         warning = 'Planou desligado para este agente: worker guardado so aqui'
     else:
         try:
-            _call('POST', '/agent/workers', _worker_body(v))
+            warning = _worker_open(v)
             v['sent'] = True
         except PlanouError as e:
             if e.status == 422 or (e.status == 404 and e.code != 'http'): raise
@@ -3712,9 +3740,10 @@ def _worker_local(key):
     return key, _workers()['workers'].get(key)
 
 
-def worker_ping(key, label=None, tasks=None, now=None):
+def worker_ping(key, label=None, tasks=None, now=None, warnings=None):
     """`worker ping`: PATCH /agent/workers/{key} (label and tasks when given; the call is the worker's sign of life). A
-    worker Planou never got (it was down at the start) is opened now instead. Returns the server answer (None: Planou off)."""
+    worker Planou never got (it was down at the start) is opened now instead (the fallback warning of an older Planou goes
+    to the `warnings` list when given). Returns the server answer (None: Planou off)."""
     key, v = _worker_local(key)
     lab = None
     if label is not None:
@@ -3733,10 +3762,12 @@ def worker_ping(key, label=None, tasks=None, now=None):
             v = cur
     if not active(): return None
     if v and not v.get('sent'):
-        _, out = _call('POST', '/agent/workers', _worker_body(v))
+        warn = _worker_open(v)
+        if warn and warnings is not None: warnings.append(warn)
+        out = {}
         with _locked('workers.json'):
             w = _workers()
-            if key in w['workers']: w['workers'][key]['sent'] = True
+            if key in w['workers']: w['workers'][key].update(sent=True, role=v['role'])
             _workers_save(w, now)
         return out or {}
     body = {}
@@ -5573,7 +5604,7 @@ def _fila(a, ap):
         return 0
     if sub == 'worker-start':
         if len(a.arg) < 2 or not a.role or not a.label:
-            ap.error("use: fila worker-start PID [--task PID2 ...] --role dev|integrator|other --label '<uma linha>'")
+            ap.error("use: fila worker-start PID [--task PID2 ...] --role dev|integrator|review|other --label '<uma linha>'")
         return _worker_start_cli(a.arg[1:] + (a.task or []), a)
     if sub == 'worker':
         if len(a.arg) < 2 or None in (a.role, a.tokens, a.steps, a.duration_ms, a.result):
@@ -5651,7 +5682,7 @@ def _fila(a, ap):
                  '[--estimate-h H] [--remaining-h H] [--pr-checks passed|failed|running] [--self-review TEXTO] '
                  '[--changes ARQ [--repo DIR] [--base REF] [--head REF]] | fila tempo [PID] --remaining-h H [--estimate-h H] [--pr-checks passed|failed|running] | '
                  'fila worker PID --role dev|integrator --tokens N --steps N --duration-ms N --result feito|parcial|falhou [--key K] [--phases-from ARQ] | '
-                 'fila worker-start PID [--task PID2 ...] --role dev|integrator|other --label TEXTO | '
+                 'fila worker-start PID [--task PID2 ...] --role dev|integrator|review|other --label TEXTO | '
                  'fila ajuste PID --text TEXTO [--pr-url URL] [--to author|previous]')
     ref = a.arg[1] if len(a.arg) > 1 else None
     if sub == 'started':
@@ -5670,8 +5701,9 @@ def _fila(a, ap):
         role = (own or {}).get('role')
         if role in INDEPENDENT_ROLES and not review_worker_after((tid, (entry or {}).get('pid'), ref), (entry or {}).get('received_at')):
             what = INDEPENDENT_ROLES[role]
+            wrole = 'review' if role == 'code-review' else 'other'      # the QA worker stays `other`
             print(f'AVISO (planou): {(entry or {}).get("pid") or ref} esta na {what} desta mesma instancia e nenhum worker '
-                  f'NOVO de {what} foi aberto depois que ela chegou na coluna (`fila worker-start <PID> --role other`). A {what} e de um '
+                  f'NOVO de {what} foi aberto depois que ela chegou na coluna (`fila worker-start <PID> --role {wrole}`). A {what} e de um '
                   'worker novo, nunca da sessao nem do worker que entregou', file=sys.stderr)
     changes_line = None                          # the O QUE MUDOU line, printed once the delivery went with the field
     try:
@@ -6813,7 +6845,7 @@ def _worker(a, ap):
         print(json.dumps(workers_view(), ensure_ascii=False, indent=1))
         return 0
     if sub == 'start':
-        if not a.role or not a.label: ap.error("use: worker start [PID ...] [--task PID ...] --role dev|integrator|other --label '<uma linha>'")
+        if not a.role or not a.label: ap.error("use: worker start [PID ...] [--task PID ...] --role dev|integrator|review|other --label '<uma linha>'")
         return _worker_start_cli(a.arg[1:] + (a.task or []), a)
     if sub not in ('end', 'ping') or len(a.arg) != 2:
         ap.error("use: worker start [PID ...] --role R --label TEXTO | worker end KEY --result feito|parcial|falhou | "
@@ -6823,7 +6855,9 @@ def _worker(a, ap):
             if not a.result: ap.error('use: worker end KEY --result feito|parcial|falhou')
             res = worker_end(a.arg[1], a.result)
         else:
-            res = worker_ping(a.arg[1], a.label, a.task)
+            warns = []
+            res = worker_ping(a.arg[1], a.label, a.task, warnings=warns)
+            for w in warns: print(f'AVISO (planou): {w}', file=sys.stderr)
     except PlanouError as e:
         print(f'AVISO (planou): {e.message}', file=sys.stderr)
         return 1
@@ -6886,7 +6920,7 @@ def main(argv=None):
                     '(code_on_branch, open_draft_pr, mark_ready_for_review, merge, message_people, touch_production, open_change_request); repeat or use commas')
     ap.add_argument('--estimate-h', help='fila: estimate in hours (with started, or fila tempo)')
     ap.add_argument('--remaining-h', help='fila: hours left (every step; done without it sends 0)')
-    ap.add_argument('--role', help='fila worker: dev or integrator; fila worker-start: also other')
+    ap.add_argument('--role', help='fila worker: dev or integrator; fila worker-start, worker start: also review (code-review) and other')
     ap.add_argument('--tokens', help='fila worker: the subagent tokens')
     ap.add_argument('--steps', help='fila worker: tool uses of the worker')
     ap.add_argument('--duration-ms', help='fila worker: how long the worker ran, in ms')

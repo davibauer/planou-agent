@@ -182,11 +182,11 @@ consegue, sem cada comportamento em `behaviors`:
   o uso de cada worker que volta, o tempo por fase e o uso por modelo (o custo da entrega), medidos no registro dele (o
   `output_file` que o `Agent` devolveu).
 - **Workers em andamento** (aba Fila do Planou, "Workers agora"): logo depois de cada `Agent(worker)`, registrar o início
-  com `$PL fila worker-start <PID> [--task <PID2> ...] --role dev|integrator|other --label '<o que ele faz, uma linha>'`
-  (sem tarefa: `$PL worker start --role other --label '...'`). A saída é só a key: guardar na conversa. Quando ele
+  com `$PL fila worker-start <PID> [--task <PID2> ...] --role dev|integrator|review|other --label '<o que ele faz, uma linha>'`
+  (`review`, sinônimo `code-review`, é o worker que revisa a entrega de outro; `other` é o resto; um Planou antigo que não conhece `review` recebe `other`, com um `AVISO` de uma linha; sem tarefa: `$PL worker start --role other --label '...'`). A saída é só a key: guardar na conversa. Quando ele
   volta, a entrega (`$PL fila worker <PID> ... --key <key>`) fecha o worker; sem `--key`, vale a key aberta aqui para
-  aquela tarefa e papel. Worker sem tarefa ou de papel `other` fecha com `$PL worker end <key> --result
-  feito|parcial|falhou`. Worker longo: `$PL worker ping <key> [--label '...']` a cada etapa (sem sinal há 2 h o Planou
+  aquela tarefa e papel. Worker sem tarefa ou de papel `review` ou `other` (a entrega só aceita `dev` e `integrator`) fecha com `$PL worker end <key> --result
+  feito|parcial|falhou`. Worker longo: `$PL worker ping <key> [--label '...']` a cada etapa (o rótulo novo vai no PATCH; sem sinal há 2 h o Planou
   mostra "sem notícia"). Retrabalho: o mesmo worker ainda em andamento (continuado por mensagem) reusa a key; um
   worker novo depois da entrega abre outra com `worker-start`. `$PL worker ver` lista os guardados aqui.
   `AVISO (planou): ...` no início não impede nada: a key sai assim mesmo, seguir o trabalho.

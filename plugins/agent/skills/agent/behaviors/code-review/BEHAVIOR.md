@@ -165,10 +165,10 @@ worker de revisão nunca é o worker que entregou, nem continuação dele por Se
    - o modelo da linha `MODELO` do bloco abaixo: `sonnet` vai no `Agent(worker, model: "sonnet")`, `default` não passa `model` (só com a opção `other_model` ligada; desligada, a linha diz para a sessão escolher);
    - o bloco de `$A --brief <repo> --role code-review` (`A="python3 $S/scripts/agent.py <instância>"`): worktree destacada só para ler, a linha INDEPENDENCIA e o parecer como critério de pronto; os passos 2 a 5 de "Tarefa liberada na coluna do revisor" (achar a PR, ler a entrega, critérios, parecer) vão no pedido;
    - as opções de `behavior_config.code-review`.
-   Logo depois: `KEY=$($PL fila worker-start <PID> --role other --label 'revisão independente de <PID>')` e, quando ele voltar,
-   `$PL worker end <key> --result feito|parcial|falhou` (o `fila worker` de entregas só aceita `dev` e `integrator`).
+   Logo depois: `KEY=$($PL fila worker-start <PID> --role review --label 'revisão independente de <PID>')` e, quando ele voltar,
+   `$PL worker end <key> --result feito|parcial|falhou` (o `fila worker` de entregas só aceita `dev` e `integrator`; `review` fecha com `worker end`). Contra um Planou antigo que não conhece `review`, o próprio comando abre como `other` e avisa numa linha (`AVISO (planou)`): seguir o trabalho.
 3. O parecer começa com `Revisão independente (worker novo) de <PID> (<sha7>): aprovada | ajuste pedido`. Com `pr_comment`, quem comenta na PR é o worker; `fila ...` é só da sessão.
-4. Aprovado: `$PL fila done <PID> --note "revisão independente aprovada (<sha7>): <uma linha do que conferiu>"` (handoff para a próxima coluna, como em Aprovar). Sem `fila worker-start <PID> --role other` aberto depois do
+4. Aprovado: `$PL fila done <PID> --note "revisão independente aprovada (<sha7>): <uma linha do que conferiu>"` (handoff para a próxima coluna, como em Aprovar). Sem `fila worker-start <PID> --role review` aberto depois do
    a tarefa chegar na coluna, o `fila done` avisa (`AVISO`, não recusa): a aprovação tem de ser do worker novo.
 5. Ajuste pedido: o mesmo `fila ajuste <PID> --text -` de "Devolver com pedido de ajuste", e o Planou devolve como
    entre agentes: a saída é `DEVOLVIDA: <PID> voltou para <coluna do dev> (<esta instância>, este mesmo agente)` (exit 0)

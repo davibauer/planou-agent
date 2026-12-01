@@ -121,7 +121,7 @@ Projeto novo com o mesmo jeito de trabalhar: uma entrada nova em `repos`, sem c�
 Logo depois do `Agent(worker)` (ou do comando do claude-api, linha `CANAL`), registrar o início no Planou: `$PL fila worker-start <PID> --role dev --label '<o que
 ele faz, uma linha>'` (sem tarefa do Planou: abrir antes com `$PL tarefa nova --title '...'`, que devolve o PID, e
 `$PL worker start --task <PID> --role dev|other --label '...'`, com o PID na descrição do `Agent`; só o que não é
-trabalho, como uma consulta, vai sem tarefa: `$PL worker start --role other --label '...'`). A saída é a key: guardar
+trabalho, como uma consulta, vai sem tarefa: `$PL worker start --role other --label '...'`). Worker de revisão de código (o `Agent(worker)` que revisa a entrega de outro) abre com `--role review` (sinônimo `code-review`), nunca `other`, e fecha com `$PL worker end <key> --result ...`; `other` fica para o que não é dev, integração nem revisão (QA, consulta). A saída é a key: guardar
 na conversa, junto com o `output_file` que o `Agent` devolveu (o registro do worker; nunca ler esse arquivo na sessão).
 Sem o `output_file` à mão, o `agentId` do worker serve; pelo claude-api, o arquivo do `CLAUDE_API_JSON` faz as vezes do `output_file`. Retrabalho do mesmo worker ainda em andamento (continuado por mensagem) reusa a key; worker novo abre outra.
 

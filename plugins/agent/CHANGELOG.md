@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.145.0 (2026-12-01)
+- O worker de revisão de código abre com `--role review` (sinônimo `code-review`) em `fila worker-start` e `worker start`, no lugar de `other`, e o Planou passa a mostrá-lo como revisão. Fecha com `worker end`, porque a entrega só aceita `dev` e `integrator`.
+- Contra um Planou antigo que não conhece o papel `review`, o worker abre como `other` com um aviso de uma linha, sem erro, também quando quem abre é o `worker ping`. O aviso do `fila done` sem worker novo pede `--role review` na revisão de código e `--role other` no QA.
+- `worker ping <key> --label '...'` manda o rótulo novo no PATCH do sinal de vida; os comportamentos de revisão e de delegação ensinam o papel novo.
+
 ## 0.144.0 (2026-11-30)
 - O agente traz ao Planou as promessas do próprio usuário que lê nas conversas (Planou 0.198): uma fala com compromisso explícito, como "te mando a proposta amanhã", vira pedido do tipo promessa em Precisa de você, com OK (vira tarefa sua), Fazer por mim (vira tarefa do agente pela fila) e Ignorar. Pela linha de comando: `promessa --quote - --title '<tarefa no infinitivo>' [--channel] [--with] [--said-at] [--due AAAA-MM-DD] [--project SIGLA] [--source-key '<id da mensagem>']`. A mesma mensagem lida de novo não duplica. A frase vai como foi dita, até 1000 caracteres (acima disso o comando recusa e nada sobe). Com confidencialidade Mínimo nada sobe e a saída diz `ESPERE:`; se o Planou recusar pela confidencialidade mínima, aquela promessa não vai de novo.
 - A resposta chega à sessão numa linha `-- PROMESSA pm-N <PID>`: virou tarefa do usuário, passada para o agente (a tarefa chega pela fila de sempre, a linha só informa) ou ignorada.
