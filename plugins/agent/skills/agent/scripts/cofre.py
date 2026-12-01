@@ -16,6 +16,11 @@
                                                -exec, git -c alias.*, an argument in /proc are refused: a deny list
                                                against a slip of the agent, not a sandbox. A value shorter than
                                                MASK_MIN is not masked (a warning says so). Nothing is cached on disk.
+  cofre [--agent NOME] importar [--dry-run]   the credentials spread over this computer (secrets/*.env of every
+                                               instance, ~/.git-credentials, gh) to the inbox of the vault (PLN1270,
+                                               watch_core/vault_import.py): each value sealed for the inbox public key,
+                                               names and places only on the screen; --dry-run lists without any call.
+                                               Needs the vault:inbox scope; nothing is deleted on this computer.
   cofre [--agent NOME] git-credential [--username U] <credencial> [get|store|erase]
                                                git credential helper: `get` answers only to git's own transport
                                                (git-remote-http(s) of `git --exec-path`), never to a command run by
@@ -41,6 +46,7 @@ SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 if SCRIPTS not in sys.path: sys.path.insert(0, SCRIPTS)
 from watch_core import config as wc     # noqa: E402
 from watch_core import vault            # noqa: E402
+from watch_core import vault_import     # noqa: E402
 
 NAME_RE = re.compile(r'[a-z0-9][a-z0-9_-]{0,60}')
 ENV_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -523,6 +529,47 @@ def cmd_git_credential(inst, a):
     return 0
 
 
+# ---------------------------------------------------------------- importar (PLN1270)
+
+def cmd_importar(inst, a):
+    """Lists what this computer keeps and, without --dry-run, sends each value sealed to the vault's inbox."""
+    try:
+        return _importar(inst, a)
+    except Stop:
+        raise
+    except Exception as e:      # noqa: BLE001  the type only: a message could carry a piece of a file
+        raise Stop(EXIT_USAGE, f'importar falhou ({type(e).__name__})') from None
+
+
+def _importar(inst, a):
+    vi = vault_import
+    h = vi.host()
+    sources, roots, notes = vi.discover()
+    items, ignored = vi.group(sources)
+    del sources
+    code, stop = 0, None
+    if not a.dry_run and items:
+        box = digest_key = None
+        try:
+            box = vault.sodium()
+            _pk, sk = inst.keys()
+            digest_key = vault.inbox_digest_key(sk, box)
+            del sk
+        except vault.SodiumMissing as e:
+            raise Stop(EXIT_CRYPTO, str(e)) from None
+        try:
+            vi.send(inst.client(), items, h, box=box, digest_key=digest_key, say=say)
+        except vi.Stopped as e:
+            stop = e
+            code = EXIT_NETWORK if e.status == 0 else EXIT_REFUSED
+    for it in items: it.value = None
+    vi.report(items, ignored, notes, roots, h, a.dry_run)
+    print()
+    if stop: say(stop.message)
+    vi.summary(items, a.dry_run)
+    return code
+
+
 # ---------------------------------------------------------------- main
 
 def main(argv=None):
@@ -536,6 +583,8 @@ def main(argv=None):
     r.add_argument('--env', action='append', default=[], metavar='NOME=<credencial>')
     r.add_argument('--task', help='a tarefa da entrega (padrao: a tarefa em andamento)')
     r.add_argument('command', nargs=argparse.REMAINDER)
+    im = sub.add_parser('importar', help='manda as credenciais deste computador para a caixa de entrada do cofre')
+    im.add_argument('--dry-run', action='store_true', help='so lista, sem chamar o Planou')
     g = sub.add_parser('git-credential', help='credential helper do git')
     g.add_argument('--username', help='usuario devolvido ao git (padrao: o que o git mandou, senao x-access-token)')
     g.add_argument('--task', help='a tarefa da entrega (padrao: a tarefa em andamento)')
@@ -545,7 +594,7 @@ def main(argv=None):
     try:
         inst = Instance(a.agent)
         return {'key': cmd_key, 'fingerprint': cmd_fingerprint, 'list': cmd_list, 'run': cmd_run,
-                'git-credential': cmd_git_credential}[a.cmd](inst, a)
+                'git-credential': cmd_git_credential, 'importar': cmd_importar}[a.cmd](inst, a)
     except Stop as e:
         say(e.message)
         return e.code

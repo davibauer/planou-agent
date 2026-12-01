@@ -190,6 +190,29 @@ the Python) or the system's libsodium (`apt install libsodium23`, `brew install 
   the password in its curl trace (`GIT_TRACE_REDACT=0` with `GIT_TRACE_CURL`, or `GIT_CURL_VERBOSE`, which an older git
   hands to libcurl unredacted). `store` and `erase` write nothing. Limit: `git lfs` asks through `git credential fill`
   and is left out.
+- **Importing what is already on the computer (`cofre importar`, PLN1270):** looks for the old credentials in the
+  instances of this computer and sends each one to the vault's inbox (Planou PLN1254), where the person accepts or
+  refuses it in Time › Credenciais. Sources: every `secrets/*.env` of the instances (`~/.config/agent/<name>` and the
+  legacy folders the plugin knows; each `KEY=value` is one credential named `KEY`), `~/.git-credentials` (one per host,
+  named after the host, never the user; only a clear `scheme://user[:password]@host` line counts, with a single `@`
+  and no raw `/`, `?` or `#` before it, any other shows under Ignorados as `linha N`; a token in the user, `<token>@host`
+  or `<token>:x-oauth-basic@host`, goes as the value) and gh (`gh auth token` for each account `gh auth status --json hosts` knows, in
+  the default gh and in the `GH_CONFIG_DIR` of each instance's `gh` tool, without the environment's `GH_TOKEN`). The
+  `planou.env` (the agent's own key) shows as ignored and never goes; az stays out (its token renews itself). Each value
+  is sealed with `crypto_box_seal` for the inbox public key (`GET /v1/vault/inbox`, with the workspace id) and goes in a
+  `POST /v1/vault/inbox` with name, kind, places and a digest (BLAKE2b keyed by a key derived from the running
+  instance's `secrets/cofre.key`; the same value gives the same digest when the same instance runs it). The same value in
+  two places is one item with both places (up to 50). The screen shows only names, places and the state of each one,
+  never the value. `--dry-run` only lists, with no call to Planou. Needs the `vault:inbox` scope (only the key handed
+  on the computer has it; a 403 says which key to get). No inbox yet (404): unlock the vault once on Planou. 429: waits
+  and goes on (a Retry-After over 120 s waits 120 s). Full inbox (409): stops and says how many were left. Reading a
+  `.env`: the name counts only when it is a variable name (`export ` optional); a value in quotes may run over several
+  lines (a PEM in quotes goes whole); a line that is not a clear `KEY=value`, a `KEY=` that is empty or only `=` (the
+  tail of a base64 line looks like that) and a PEM without quotes show under Ignorados only by number (`linha N`), never
+  with the text. A FIFO, a folder, a file over 4 MiB and a link out of the instances' folders (or out of HOME, for
+  `~/.git-credentials`) go to Ignorados with the reason, unread. `PLANOU_AGENT_KEY` and any value equal to an
+  instance's key stay out too, in any file. Every account of the computer's default gh goes as an item, the ones that
+  are not the team's too: the person refuses them on Planou. Nothing is deleted on the computer in this phase.
 - `cofre list` shows what the employee may use (names only) and compares the local fingerprint with Planou's;
   `cofre fingerprint` prints the local one without network. The instance is `--agent` or the session's `TEAM_AGENT`.
 - **Guard:** `cofre` never writes the value nor puts it in a log, its own output or Planou; the child command can write

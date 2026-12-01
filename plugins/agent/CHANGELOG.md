@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.148.0 (2026-12-01)
+- `cofre importar` manda para a caixa de entrada do cofre do Planou as credenciais que já estão neste computador: cada `CHAVE=valor` dos `secrets/*.env` das instâncias, o `~/.git-credentials` (uma por host) e os tokens do gh (por conta e host). Cada valor vai selado para a chave pública da caixa, com um digest que junta o mesmo valor achado em dois lugares num item só; a tela mostra só nomes, lugares e o estado de cada um (enviado, já estava na caixa, aceito antes, recusado), nunca o valor. `--dry-run` só lista. A chave do próprio agente fica de fora, o az também, e nada é apagado no computador nesta fase.
+- No `.env`, um valor entre aspas em várias linhas (um PEM) vai inteiro, e uma linha que não é `CHAVE=valor` claro (um pedaço de PEM ou de base64) aparece só como "linha N", nunca vira nome. FIFO, arquivo acima de 4 MiB e link para fora das pastas das instâncias ficam em Ignorados com o motivo, sem leitura; a chave do agente copiada para outro arquivo também fica de fora.
+- No `~/.git-credentials`, só conta a linha `esquema://usuário[:senha]@host` clara; uma senha escrita à mão com `@`, `/`, `?` ou `#` sem codificar nunca vira o nome do item, e a linha aparece só como "linha N". Um token no lugar do usuário (`<token>@host`, `<token>:x-oauth-basic@host`) vai como valor. Um arquivo `.env` salvo com BOM lê a primeira chave normalmente.
+
 ## 0.147.0 (2026-12-01)
 - Cofre de credenciais do Planou, lado do funcionário (PLN1253): o provisionador gera a chave do cofre do funcionário em `secrets/cofre.key` (0600, nunca trocada) e registra a chave pública no Planou com a chave do agente, mostrando no log a mesma impressão digital da ficha; `cofre key` faz o mesmo numa instância ligada à mão.
 - Computador sem libsodium: o provisionador instala o PyNaCl fixado por hash numa pasta privada por versão do Python (`~/.local/share/planou/pylib`, pip com `--target`, nunca `--user`), também nos computadores que já existem; sem o pip, a ficha do funcionário no Planou mostra o que falta até alguém instalar o `python3-pip` ou a `libsodium23`.

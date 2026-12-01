@@ -4737,6 +4737,124 @@
         }
       }
     },
+    "/v1/vault/inbox": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultInboxKeyV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "token",
+                      "password",
+                      "env",
+                      "ssh"
+                    ],
+                    "type": "string"
+                  },
+                  "env_var": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "instance": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "host": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/VaultInboxFileV1"
+                    }
+                  },
+                  "digest": {
+                    "type": "string",
+                    "description": "32 bytes, base64: a keyed hash of the value with a secret of the computer that never leaves it",
+                    "format": "byte"
+                  },
+                  "sealed": {
+                    "type": "string",
+                    "description": "crypto_box_seal(workspace id 16 bytes || value, inbox public key), base64",
+                    "format": "byte"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultInboxResponseV1"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultInboxResponseV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/vault/key": {
       "post": {
         "tags": [
@@ -12081,6 +12199,117 @@
           },
           "envelope": {
             "type": "string"
+          }
+        }
+      },
+      "VaultInboxFileV1": {
+        "required": [
+          "path",
+          "shared_with"
+        ],
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "nullable": true
+          },
+          "shared_with": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          }
+        }
+      },
+      "VaultInboxKeyV1": {
+        "required": [
+          "format",
+          "workspace_id",
+          "public_key"
+        ],
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key": {
+            "type": "string"
+          }
+        }
+      },
+      "VaultInboxRequestV1": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "token",
+              "password",
+              "env",
+              "ssh"
+            ],
+            "type": "string"
+          },
+          "env_var": {
+            "type": "string",
+            "nullable": true
+          },
+          "instance": {
+            "type": "string",
+            "nullable": true
+          },
+          "host": {
+            "type": "string",
+            "nullable": true
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VaultInboxFileV1"
+            }
+          },
+          "digest": {
+            "type": "string",
+            "description": "32 bytes, base64: a keyed hash of the value with a secret of the computer that never leaves it",
+            "format": "byte"
+          },
+          "sealed": {
+            "type": "string",
+            "description": "crypto_box_seal(workspace id 16 bytes || value, inbox public key), base64",
+            "format": "byte"
+          }
+        }
+      },
+      "VaultInboxResponseV1": {
+        "required": [
+          "id",
+          "state",
+          "merged"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "accepted",
+              "refused"
+            ],
+            "type": "string"
+          },
+          "merged": {
+            "type": "boolean"
           }
         }
       },

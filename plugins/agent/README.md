@@ -342,6 +342,30 @@ instalado no Python) ou a libsodium do sistema (`apt install libsodium23`, `brew
   mostraria o cabeçalho com a senha no trace do curl (`GIT_TRACE_REDACT=0` com `GIT_TRACE_CURL`, ou `GIT_CURL_VERBOSE`,
   que um git antigo entrega à libcurl sem redação). `store` e `erase` não gravam nada. Limite: o `git lfs` pede pelo
   `git credential fill` e fica de fora.
+- **Importar o que já está no computador (`cofre importar`, PLN1270):** procura as credenciais antigas nas instâncias
+  deste computador e manda cada uma para a caixa de entrada do cofre (Planou PLN1254), onde a pessoa aceita ou recusa
+  em Time › Credenciais. Fontes: cada `secrets/*.env` das instâncias (`~/.config/agent/<nome>` e as pastas antigas que
+  o plugin já conhece; cada `CHAVE=valor` vira uma credencial com o nome `CHAVE`), o `~/.git-credentials` (uma por
+  host, com o nome do host e sem o usuário; só conta a linha `esquema://usuário[:senha]@host` clara, com um `@` só e
+  sem `/`, `?` ou `#` cru antes dele, e as outras aparecem em Ignorados como "linha N"; um token no usuário,
+  `<token>@host` ou `<token>:x-oauth-basic@host`, vai como valor) e o gh (`gh auth token` de cada conta que `gh auth status --json hosts`
+  conhece, no gh padrão e no `GH_CONFIG_DIR` da ferramenta `gh` de cada instância, sem o `GH_TOKEN` do ambiente). O
+  `planou.env` (a chave do próprio agente) aparece como ignorado e nunca vai; o az fica de fora (o token dele se renova
+  sozinho). Cada valor é selado com `crypto_box_seal` para a chave pública da caixa (`GET /v1/vault/inbox`, junto com o
+  id do workspace) e vai num `POST /v1/vault/inbox` com nome, tipo, lugares e um digest (BLAKE2b com chave derivada da
+  `secrets/cofre.key` da instância que roda o comando; o mesmo valor dá o mesmo digest quando é a mesma instância que
+  roda). O mesmo valor em dois lugares vira um item só com os dois lugares (até 50). A tela mostra só nomes, lugares e o
+  estado de cada um: `enviado`, `ja estava na caixa`, `aceito antes`, `recusado`, `invalido` ou `nao enviado`; nunca o
+  valor. `--dry-run` só lista, sem chamar o Planou. Precisa do escopo `vault:inbox` (só a chave entregue no computador
+  tem; 403 diz qual chave pegar). Sem caixa ainda (404): destranque o cofre uma vez no Planou. 429: espera e segue
+  (Retry-After acima de 120 s espera 120 s). Caixa cheia (409): para e diz quantos ficaram. Leitura do `.env`: o nome só
+  vale se for um nome de variável (`export ` opcional); valor entre aspas pode ter várias linhas (um PEM entre aspas vai
+  inteiro); linha que não é `CHAVE=valor` claro, `CHAVE=` vazio ou só com `=` (o fim de uma linha base64 tem essa cara)
+  e PEM sem aspas aparecem em Ignorados só como "linha N", nunca com o texto. FIFO, pasta, arquivo acima de 4 MiB e link
+  para fora das pastas das instâncias (ou do HOME, no `~/.git-credentials`) vão para Ignorados com o motivo, sem
+  leitura. O `PLANOU_AGENT_KEY` e qualquer valor igual à chave de uma instância também ficam de fora, em qualquer
+  arquivo. As contas do gh padrão do computador vão todas como item, inclusive as que não são do time: a pessoa recusa
+  no Planou. Nada é apagado no computador nesta fase.
 - `cofre list` mostra o que o funcionário pode usar (só nomes) e confere a impressão digital local com a do Planou;
   `cofre fingerprint` mostra a local sem rede. A instância é `--agent` ou o `TEAM_AGENT` da sessão.
 - **Guarda:** o `cofre` nunca grava o valor nem o põe no log, na saída dele ou no Planou; o comando filho pode gravar

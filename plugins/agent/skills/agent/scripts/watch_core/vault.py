@@ -16,6 +16,14 @@ Planou's contract (README "Cofre de credenciais", format 1, libsodium on both si
   open          crypto_box_seal_open(envelope) = credential id (16) + agent id (16) + DK (32), both ids checked; the value
                 is crypto_aead_xchacha20poly1305_ietf_decrypt(ciphertext, nonce, DK) with the associated data
                 "planou-vault:v1:{workspace_id}:{credential_id}" (lower case).
+  GET  /v1/vault/inbox                       the inbox public key (vault:inbox): {"format", "workspace_id", "public_key"};
+                                             404 inbox_missing until the person unlocks the vault once (PLN1254)
+  POST /v1/vault/inbox                       one credential found on this computer, sealed for the inbox: name, kind,
+                                             places and a keyed digest; never the value (cofre importar, PLN1270)
+  inbox seal    crypto_box_seal(workspace id 16 bytes, RFC 4122 order || value in UTF-8, inbox public key)
+  inbox digest  crypto_generichash(32, value, key = crypto_generichash(32, "planou-vault:inbox-digest:v1", key = the
+                instance's secret key)): the same value gives the same digest from the same instance, and Planou cannot
+                test guesses against it
 
 libsodium comes from PyNaCl, else from the system's libsodium through ctypes (libsodium23 on Debian and Ubuntu,
 `brew install libsodium` on macOS). PyNaCl is looked for first in a private folder per Python, outside the plugin copy
@@ -49,9 +57,9 @@ class SodiumMissing(Exception):
 class VaultError(Exception):
     """A refusal or a failure, with Planou's status and error code. `status` 0: the network."""
 
-    def __init__(self, status, code, message):
+    def __init__(self, status, code, message, retry_after=None):
         super().__init__(message)
-        self.status, self.code, self.message = status, code, message
+        self.status, self.code, self.message, self.retry_after = status, code, message, retry_after
 
 
 class OpenError(Exception):
@@ -88,6 +96,9 @@ class _NaCl:
         try: return bytes(self.b.crypto_aead_xchacha20poly1305_ietf_decrypt(bytes(box), ad, bytes(nonce), bytes(key)))
         except Exception: raise OpenError('ciphertext') from None
 
+    def generichash(self, msg, key, size=32):
+        return bytes(self.b.crypto_generichash_blake2b_salt_personal(bytes(msg), digest_size=size, key=bytes(key)))
+
 
 class _CSodium:
     name = 'libsodium'
@@ -103,6 +114,7 @@ class _CSodium:
             u8p, ctypes.POINTER(ull), ctypes.c_void_p, u8p, ull, u8p, ull, u8p, u8p]
         self.l.crypto_aead_xchacha20poly1305_ietf_encrypt.argtypes = [
             u8p, ctypes.POINTER(ull), u8p, ull, u8p, ull, ctypes.c_void_p, u8p, u8p]
+        self.l.crypto_generichash.argtypes = [u8p, ctypes.c_size_t, u8p, ull, u8p, ctypes.c_size_t]
 
     def keypair(self):
         pk, sk = ctypes.create_string_buffer(32), ctypes.create_string_buffer(32)
@@ -139,6 +151,11 @@ class _CSodium:
         if self.l.crypto_aead_xchacha20poly1305_ietf_decrypt(out, ctypes.byref(n), None, bytes(box), len(box), ad, len(ad),
                                                              bytes(nonce), bytes(key)) != 0: raise OpenError('ciphertext')
         return out.raw[:n.value]
+
+    def generichash(self, msg, key, size=32):
+        out = ctypes.create_string_buffer(size)
+        if self.l.crypto_generichash(out, size, bytes(msg), len(msg), bytes(key), len(key)) != 0: raise OSError('generichash')
+        return out.raw
 
 
 _BACKEND = []
@@ -344,7 +361,7 @@ def load_or_create(root):
 # ---------------------------------------------------------------- /v1/vault
 
 class Client:
-    """The three /v1/vault routes with an agent key (pl_ag_...). `opener`: the provisioner passes its proxy-less one."""
+    """The /v1/vault routes with an agent key (pl_ag_...). `opener`: the provisioner passes its proxy-less one."""
 
     def __init__(self, base_url, agent_key, opener=None, user_agent='planou-agent-vault', timeout=TIMEOUT_S):
         if not base_url: raise VaultError(0, 'no_base_url', 'sem o endereco do Planou (planou.base_url)')
@@ -363,13 +380,15 @@ class Client:
             with self._open(req, timeout=self.timeout) as r:
                 return r.status, json.loads(r.read() or b'{}')
         except urllib.error.HTTPError as e:
-            code, msg = 'http', e.reason
+            code, msg, retry = 'http', e.reason, None
+            try: retry = max(0, min(int((e.headers or {}).get('Retry-After') or ''), 3600))
+            except (TypeError, ValueError): retry = None
             try:
                 err = (json.loads(e.read() or b'{}') or {}).get('error') or {}
                 code, msg = str(err.get('code') or code), str(err.get('message') or msg)
             except (ValueError, AttributeError, OSError):
                 pass
-            raise VaultError(e.code, re.sub(r'[^a-z0-9_]', '', code.lower())[:40] or 'http', msg[:300]) from None
+            raise VaultError(e.code, re.sub(r'[^a-z0-9_]', '', code.lower())[:40] or 'http', msg[:300], retry) from None
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise VaultError(0, 'network', f'sem resposta do Planou ({type(e).__name__})') from None
 
@@ -388,6 +407,16 @@ class Client:
                              {'task': (str(task)[:40] if task else None), 'host': host})
         if not isinstance(body, dict): raise VaultError(0, 'shape', 'entrega fora do formato')
         return body
+
+    def inbox_key(self):
+        _, body = self._call('GET', '/vault/inbox')
+        if not isinstance(body, dict): raise VaultError(0, 'shape', 'caixa de entrada fora do formato')
+        return body
+
+    def inbox_send(self, item):
+        """(status, answer) of POST /v1/vault/inbox; `item` carries the seal and the digest, never the value."""
+        status, body = self._call('POST', '/vault/inbox', item)
+        return status, (body if isinstance(body, dict) else {})
 
 
 def register(root, client, host):
@@ -416,3 +445,24 @@ def open_delivery(d, public_key, secret_key, box=None):
         raise OpenError('o envelope nao e desta credencial ou deste funcionario')
     ad = f'planou-vault:v1:{str(d.get("workspace_id")).lower()}:{str(d.get("credential_id")).lower()}'.encode()
     return s.aead_decrypt(unb64(d.get('ciphertext'), what='ciphertext'), ad, unb64(d.get('nonce'), 24, 'nonce'), payload[32:])
+
+
+# ---------------------------------------------------------------- inbox (PLN1254 on Planou, PLN1270 here)
+
+INBOX_DIGEST_CONTEXT = b'planou-vault:inbox-digest:v1'
+INBOX_VALUE_MAX = 64 * 1024
+
+
+def inbox_digest_key(secret_key, box=None):
+    """The key of the inbox digests: derived from the instance's secret key, so it never leaves this computer."""
+    return (box or sodium()).generichash(INBOX_DIGEST_CONTEXT, secret_key)
+
+
+def inbox_digest(value, digest_key, box=None):
+    """32 opaque bytes that join the same value found in two places (a keyed hash: Planou cannot test guesses)."""
+    return (box or sodium()).generichash(value, digest_key)
+
+
+def seal_for_inbox(value, workspace_id, public_key, box=None):
+    """crypto_box_seal(workspace id, 16 bytes in RFC 4122 order || value, inbox public key): what the owner's browser opens."""
+    return (box or sodium()).seal(uuid.UUID(str(workspace_id)).bytes + bytes(value), public_key)
