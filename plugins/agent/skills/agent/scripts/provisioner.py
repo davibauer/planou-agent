@@ -11,6 +11,17 @@ and, for each agent the person asked for:
      link_workspace); CONTEXT.md comes with the first --load;
   2. runs `agent.py <name> --validate` (before the key leaves the vault, so a broken config never burns it);
   3. picks up the key once and writes it to secrets/planou.env (0600, folder 0700); reports `validated`;
+     PLN1253: right after, the vault key of the instance (vault_key): the X25519 pair made here in secrets/cofre.key
+     (0600, never replaced: a new public key drops the employee's envelopes on Planou) and its public key registered with
+     POST /v1/vault/key under the agent's own key (scope vault:key, which only the key handed here carries); the
+     fingerprint goes to the log, the same the employee's page shows. Once per agent key (data/provisioned.json "vault":
+     a hash of which key, never the key); a 403 (a key without the scope) waits for a new key, a network failure or a
+     missing libsodium is tried again after retry_s; an instance made before the vault gets it on its next pass. It
+     never fails the creation. ~/.local/bin/cofre is linked to scripts/cofre.py when the name is free. Before it, a
+     computer without libsodium gets the PyNaCl pinned by hash in a private folder per Python (vault.ensure_pynacl:
+     pip --target, never --user), for this provisioner's Python and for the python3 of the PATH that runs `cofre`;
+     without pip, the reason goes to Planou in the detail of terminal_open/runner_up ("cofre: ...", vault_note) until
+     it is fixed;
   4. runs `config-snapshot` (when it exists; a failure does not stop the flow);
   5. adds the instance to ~/.config/team/agents.json (the Team Terminals extension opens `team <name>`) and reports
      `terminal_open`; later, `runner_up` once cache/runner/runner.pid names a live runner of the instance. No runner
@@ -105,7 +116,7 @@ Usage:
                                       connect this computer: trades the code of Time > Computadores for the
                                       credential (written 0600, never shown) and sets base_url in config.json
 """
-import fcntl, json, os, platform, re, shlex, socket, shutil, signal, subprocess, sys, tempfile, time
+import fcntl, hashlib, json, os, platform, re, shlex, socket, shutil, signal, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 
@@ -545,6 +556,78 @@ def write_key(name, key):
 def key_file(name): return os.path.join(instance_root(name), 'secrets', 'planou.env')
 
 
+def read_agent_key(name):
+    """The agent key of an instance this provisioner made (PLANOU_AGENT_KEY of secrets/planou.env), in memory only."""
+    try:
+        with open(key_file(name)) as f:
+            for line in f:
+                if line.startswith('PLANOU_AGENT_KEY='):
+                    return line.split('=', 1)[1].strip() or None
+    except OSError:
+        return None
+    return None
+
+
+def vault_pythons():
+    """The Pythons that need libsodium: this provisioner's, and the python3 of the PATH (the shebang of cofre.py) when
+    it is another one (the installer's portable Python runs the service; the session's shell runs `cofre`)."""
+    out = [sys.executable]
+    other = shutil.which('python3')
+    if other and os.path.realpath(other) != os.path.realpath(sys.executable): out.append(other)
+    return out
+
+
+ENSURE_SNIPPET = ('import json, sys; sys.path.insert(0, sys.argv[1]); from watch_core import vault; '
+                  'print(json.dumps(vault.ensure_pynacl()))')
+
+
+def ensure_sodium():
+    """[(python, state, detail)] of vault.ensure_pynacl for each of vault_pythons(); another Python answers in a process
+    of its own (its pip, its tag). Never raises."""
+    from watch_core import vault
+    out = []
+    for py in vault_pythons():
+        if py == sys.executable:
+            st, why = vault.ensure_pynacl()
+        else:
+            try:
+                r = subprocess.run([py, '-c', ENSURE_SNIPPET, SCRIPTS], capture_output=True, text=True, cwd=SCRIPTS,
+                                   timeout=vault.PIP_TIMEOUT_S + 120)
+                st, why = json.loads((r.stdout.strip().splitlines() or ['null'])[-1]) or ('failed', 'sem resposta')
+            except (OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
+                st, why = 'failed', type(e).__name__
+        if st == 'installed': log(f'cofre: PyNaCl fixado instalado em {why} ({py})')
+        out.append((py, st, why))
+    return out
+
+
+VAULT_NOTE_STATUSES = ('terminal_open', 'runner_up')
+NOTE_RE = re.compile(r'(^|; )cofre: .*$')
+
+
+def vault_note(name):
+    """What the employee's page should say about the vault on this computer (data/provisioned.json "vault" "note"), or
+    None: today only a computer without libsodium nor pip."""
+    m = marker(name) if name else None
+    v = m.get('vault') if isinstance(m, dict) and isinstance(m.get('vault'), dict) else {}
+    return v.get('note') or None
+
+
+def base_detail(detail):
+    """A reported detail without the vault note at its end."""
+    return NOTE_RE.sub('', detail or '') or None
+
+
+def link_cofre():
+    """~/.local/bin/cofre -> scripts/cofre.py of this copy (the stable skill link when the service runs from it), when
+    nothing else holds the name (PLN1253): `cofre run` and the git credential helper by name."""
+    try:
+        import cofre
+        cofre.link_command(os.path.join(SCRIPTS, 'cofre.py'))
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------- what the person edits lives in the workspace (PLN0410)
 
 def workspace_of(cfg, name):
@@ -917,8 +1000,11 @@ class Provisioner:
         write_atomic(self.state_file, json.dumps(self.state, ensure_ascii=False, indent=1) + '\n', 0o600)
 
     def report(self, a, status, detail=None):
-        """Only on a change: Planou keeps a history and limits calls per minute."""
-        detail = one_line(detail) if detail else None
+        """Only on a change: Planou keeps a history and limits calls per minute. terminal_open and runner_up carry the
+        vault note at the end of the detail (vault_note), while it lasts."""
+        base = one_line(detail) if detail else None
+        note = vault_note(a.get('name')) if status in VAULT_NOTE_STATUSES else None
+        detail = one_line(f'{base}; {note}' if base and note else (base or note)) if (base or note) else None
         if a.get('status') == status and (a.get('detail') or None) == detail: return
         self.api.report(a['agent_id'], status, detail)
         opened = status == 'terminal_open' and a.get('status') != 'terminal_open'
@@ -928,7 +1014,7 @@ class Provisioner:
         # never starts its runner, and an adopted agent Planou lists as terminal_open was not opened by us)
         aid = str(a['agent_id'])
         st = self.state.get(aid) or {}
-        if opened and detail is None:
+        if opened and base is None:
             st['terminal_open_at'] = int(time.time())
             for k in CYCLE_KEYS: st.pop(k, None)
         elif status != 'terminal_open':
@@ -1193,6 +1279,8 @@ class Provisioner:
             return self.create(a)
         if key.get('state') == 'waiting' and ours(name, a['agent_id']):
             self.take_key(a)                             # a new key for a running agent: written over the old one
+        elif status in ('paused', 'terminal_open', 'runner_up') and ours(name, a['agent_id']) and os.path.isfile(key_file(name)):
+            self.vault_key(a)                            # PLN1253: an instance made before the vault, or a retry
         if status == 'paused':
             set_agent_entry(self.cfg['agents_file'], name, True)
             return self.report(a, 'terminal_open', None if a.get('mode') == 'live' else TEST_MODE)
@@ -1210,6 +1298,75 @@ class Provisioner:
         m['key_prefix'] = r.get('key_prefix'); m['key_written_at'] = datetime.now().isoformat(timespec='seconds')
         write_atomic(os.path.join(instance_root(a['name']), 'data', MARKER), json.dumps(m, indent=1) + '\n', 0o600)
         log(f'{a["name"]}: chave retirada e gravada em {key_file(a["name"])} (0600)')
+        self.vault_key(a)
+
+    def vault_key(self, a):
+        """PLN1253: the instance's vault key pair (secrets/cofre.key, made here, never replaced) and its public key
+        registered on Planou with the agent's own key (scope vault:key, which only the key handed here carries). Once
+        per agent key: done, refused (403: a key without the scope) or a fingerprint that differs waits for a new key;
+        a network failure or a missing libsodium is tried again after retry_s. First, libsodium for the Pythons that
+        use the vault (ensure_sodium); while one of them has none, the note goes to Planou and is tried again after
+        retry_s. Never fails the pass."""
+        name = a['name']
+        try:
+            from watch_core import vault
+            key = read_agent_key(name)
+            if not key: return
+            tag = hashlib.sha256(key.encode()).hexdigest()[:12]      # which agent key it was, never the key
+            m = marker(name) or {}
+            v = m.get('vault') if isinstance(m.get('vault'), dict) else {}
+            done = v.get('key') == tag and bool(v.get('fingerprint') or v.get('refused'))
+            if done and not v.get('note'): return
+            if v.get('key') == tag and since(v.get('at')) < self.cfg['retry_s']: return
+            rec = {k: v[k] for k in ('fingerprint', 'refused') if done and k in v}
+            rec.update(key=tag, at=int(time.time()))
+            bad = [(py, st, why) for py, st, why in ensure_sodium() if st not in ('ok', 'installed')]
+            if bad:
+                rec['note'] = ('cofre: sem libsodium neste computador e sem o pip do python3; instale python3-pip ou '
+                               'libsodium23 e o provisionador tenta de novo' if any(st == 'no_pip' for _p, st, _w in bad)
+                               else f'cofre: o PyNaCl fixado nao instalou ({one_line(bad[0][2], 120)})')
+                if v.get('note') != rec['note']:
+                    log(f'{name}: {rec["note"]} ({", ".join(py for py, _s, _w in bad)})')
+            own_ok = not any(py == sys.executable for py, _s, _w in bad)
+            if not done and not own_ok:
+                rec['error'] = 'sodium'
+            elif not done:
+                self.register_vault_key(a, client_key=key, rec=rec, v=v)
+            m['vault'] = rec
+            write_atomic(os.path.join(instance_root(name), 'data', MARKER), json.dumps(m, indent=1) + '\n', 0o600)
+            if rec.get('note') != v.get('note') and a.get('status') in VAULT_NOTE_STATUSES:
+                self.report(a, a['status'], base_detail(a.get('detail')))   # the note on (or off) the employee's page
+        except Exception as e:                           # the vault never stops the provisioner
+            log(f'{name}: chave do cofre: {type(e).__name__}: {one_line(str(e), 200)}')
+
+    def register_vault_key(self, a, client_key, rec, v):
+        from watch_core import vault
+        name = a['name']
+        try:
+            client = vault.Client(self.api.base, client_key, opener=self.api._open, user_agent=USER_AGENT,
+                                  timeout=self.api.timeout)
+            res = vault.register(instance_root(name), client, socket.gethostname()[:255])
+            if res['matches']:
+                rec['fingerprint'] = res['local_fingerprint']
+                changed = f'; chave nova, {res.get("grants_removed") or 0} acesso(s) removido(s)' if res.get('changed') else ''
+                log(f'{name}: chave do cofre registrada no Planou, impressao digital {res["local_fingerprint"]}{changed}')
+                link_cofre()
+            else:
+                rec['refused'] = 'fingerprint'
+                log(f'{name}: chave do cofre com impressao digital diferente no Planou ({res.get("fingerprint")} x '
+                    f'{res["local_fingerprint"]}); nao use o cofre')
+        except vault.VaultError as e:
+            if e.status in (400, 403, 404, 422):
+                rec['refused'] = e.code
+                log(f'{name}: o Planou recusou a chave do cofre ({e.status} {e.code})' +
+                    ('; esta chave do agente nao tem o escopo vault:key (Gerar chave nova na tela Time)'
+                     if e.code == 'forbidden_scope' else ''))
+            else:
+                rec['error'] = e.code
+                if v.get('error') != e.code: log(f'{name}: chave do cofre nao registrada ({e.message}); tento de novo')
+        except vault.SodiumMissing as e:
+            rec['error'] = 'sodium'
+            if v.get('error') != 'sodium': log(f'{name}: cofre: {e}')
 
     def create(self, a):
         name, aid, key = a['name'], str(a['agent_id']), a.get('key') or {}
@@ -1238,7 +1395,9 @@ class Provisioner:
         run_validate(name)
         if key.get('state') == 'waiting':
             self.take_key(a)
-        elif not os.path.isfile(key_file(name)):
+        elif os.path.isfile(key_file(name)):
+            self.vault_key(a)
+        else:
             raise Fail({'expired': 'a chave expirou no cofre; gere outra na tela Time',
                         'picked_up': 'a chave ja foi retirada e nao esta nesta maquina; gere outra na tela Time'}
                        .get(key.get('state'), 'o funcionario nao tem chave no cofre; gere uma na tela Time'))

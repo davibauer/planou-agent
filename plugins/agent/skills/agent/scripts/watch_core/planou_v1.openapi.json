@@ -4532,6 +4532,11 @@
                         "usage": {
                           "type": "object",
                           "additionalProperties": {}
+                        },
+                        "worker_key": {
+                          "type": "string",
+                          "default": null,
+                          "nullable": true
                         }
                       }
                     },
@@ -4627,6 +4632,154 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/UsageSamplesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/vault/credentials": {
+      "get": {
+        "tags": [
+          "agents"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultCredentialsResponseV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/vault/credentials/{id}/delivery": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "task": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "host": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                },
+                "nullable": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultDeliveryResponseV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/vault/key": {
+      "post": {
+        "tags": [
+          "agents"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "public_key": {
+                    "type": "string",
+                    "description": "X25519 public key, 32 bytes, base64",
+                    "format": "byte"
+                  },
+                  "host": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultKeyResponseV1"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultKeyResponseV1"
                 }
               }
             }
@@ -10802,6 +10955,11 @@
           "usage": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "worker_key": {
+            "type": "string",
+            "default": null,
+            "nullable": true
           }
         }
       },
@@ -10893,6 +11051,11 @@
                 "usage": {
                   "type": "object",
                   "additionalProperties": {}
+                },
+                "worker_key": {
+                  "type": "string",
+                  "default": null,
+                  "nullable": true
                 }
               }
             },
@@ -11794,6 +11957,188 @@
             "nullable": true
           }
         }
+      },
+      "VaultCredentialV1": {
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "kind",
+          "env_var",
+          "needs_rotation"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "env_var": {
+            "type": "string",
+            "nullable": true
+          },
+          "needs_rotation": {
+            "type": "boolean"
+          }
+        }
+      },
+      "VaultCredentialsResponseV1": {
+        "required": [
+          "key",
+          "credentials"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "nullable": true
+          },
+          "credentials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VaultCredentialV1"
+            }
+          }
+        }
+      },
+      "VaultDeliveryRequestV1": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "nullable": true
+          },
+          "host": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "nullable": true
+      },
+      "VaultDeliveryResponseV1": {
+        "required": [
+          "format",
+          "workspace_id",
+          "credential_id",
+          "agent_id",
+          "slug",
+          "name",
+          "kind",
+          "env_var",
+          "key_id",
+          "nonce",
+          "ciphertext",
+          "envelope"
+        ],
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "credential_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "env_var": {
+            "type": "string",
+            "nullable": true
+          },
+          "key_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "ciphertext": {
+            "type": "string"
+          },
+          "envelope": {
+            "type": "string"
+          }
+        }
+      },
+      "VaultKeyRequestV1": {
+        "type": "object",
+        "properties": {
+          "public_key": {
+            "type": "string",
+            "description": "X25519 public key, 32 bytes, base64",
+            "format": "byte"
+          },
+          "host": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "VaultKeyResponseV1": {
+        "required": [
+          "key_id",
+          "fingerprint",
+          "changed",
+          "grants_removed"
+        ],
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "grants_removed": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "VaultMyKeyV1": {
+        "required": [
+          "key_id",
+          "fingerprint"
+        ],
+        "type": "object",
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fingerprint": {
+            "type": "string"
+          }
+        },
+        "nullable": true
       },
       "WhoamiResponse": {
         "required": [

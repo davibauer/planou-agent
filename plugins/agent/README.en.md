@@ -126,6 +126,93 @@ irm https://raw.githubusercontent.com/davibauer/planou-agent/main/install.ps1 | 
 - On macOS the provisioner runs, but its runner-alive check reads `/proc`, which macOS lacks: the runner state on the
   Time screen is not reliable there.
 
+## Credential vault (`cofre`)
+
+Planou's vault (Team › Credentials, Planou PLN1236) keeps passwords and tokens encrypted in the person's browser; each
+employee gets only the envelope of what the person gave it, sealed to its computer's key. The employee's side is
+`scripts/cofre.py` (PLN1253), on libsodium: PyNaCl (first the one in the private folder below, then one installed in
+the Python) or the system's libsodium (`apt install libsodium23`, `brew install libsodium`).
+
+- **libsodium on every computer:** when a computer has neither, the provisioner installs PyNaCl pinned by hash
+  (`watch_core/vault_requirements.txt`: PyNaCl 1.6.2, which carries libsodium inside, plus cffi and pycparser) into a
+  private folder per Python version, outside the plugin copy: `~/.local/share/planou/pylib/<python tag>`, with
+  `python3 -m pip install --isolated --target <folder> --only-binary=:all: --require-hashes -r ...` (never `--user`:
+  PEP 668 refuses it on Debian 12 and Ubuntu 23.04 or newer, and `--target` is outside that check). It does so for the
+  provisioner's own Python and for the `python3` of the PATH, which runs `cofre`, when they differ. Computers that
+  already exist get it on the provisioner's next pass. Without pip (python3 without `python3-pip`): the creation goes on,
+  the vault key waits, and the employee's page on Planou shows the reason in the status detail (`cofre: sem libsodium
+  neste computador e sem o pip do python3...`) until someone installs `python3-pip` or `libsodium23`; the provisioner
+  tries again every `retry_s` and removes the note by itself.
+- **Vault key:** right after picking up the agent key, the provisioner makes the X25519 pair in the instance's
+  `secrets/cofre.key` (0600, folder 0700; never replaced once made, since a new key drops the grants on Planou) and
+  registers the public key with `POST /v1/vault/key` under the agent's own key (scope `vault:key`, which only the key
+  handed to the computer carries). The fingerprint goes to the provisioner's log and is the one the employee's page shows
+  on Planou. Once per agent key: a refusal for the missing scope waits for a new key (Gerar chave nova on the Team
+  screen), Planou down is tried again on a later pass, and the creation never stops because of the vault. An instance
+  connected by hand (`connect-agent.sh`) or adopted: `cofre --agent <name> key` does the same and prints the fingerprint.
+  The provisioner and `cofre key` also link `~/.local/bin/cofre` to the script when the name is free.
+- **Use:** `cofre run --env GH_TOKEN=token-do-repositorio -- gh pr create ...` asks one delivery per credential
+  (`POST /v1/vault/credentials/{id}/delivery`, with the task of `--task` or the task in progress), checks that the
+  delivery is of the credential asked, opens envelope and ciphertext in memory, checks the ids bound in the envelope,
+  puts the value in the command's environment and masks the delivered values in its stdout and stderr before they come
+  back, a value split between two chunks of output included. No cache on disk: every use is a delivery in Planou's log.
+  A credential goes by id, slug or name. When a delivery fails the command does not run. Exit: the command's code; 2
+  usage or refused command, 3 Planou refused (404 no access, no key registered or unknown; 403 missing scope), 4
+  libsodium, a delivery that did not open or of another credential, 5 network.
+- **What `cofre run` refuses:** the command runs without a shell, and a deny list refuses the direct forms: a shell, an
+  interpreter, `env`, `printenv`, commands that run another one (`xargs`, `sudo`, `timeout`, `nohup`, `flock`,
+  `unshare`, `chroot`, `nsenter`, `runuser`, `setpriv`, `make`...), `find`/`fd` with `-exec`, `-execdir`, `-ok` or
+  `-okdir`, `git -c alias.*` (also `-calias.` and `--config-env=alias.`), any argument in `/proc` (whole or after `=`)
+  and any command run from inside `/proc`. It guards against a slip of the agent itself, **it is not a sandbox**: a
+  program that runs another by a path of its own passes (`sed` with its `e` command, `ssh`, `npm run`, `vim -c`, an
+  alias defined in a git or `gh` config file, a Makefile called by another tool), and so does a program that reads the
+  environment some other way.
+- **Mask:** catches the value as delivered, without the trailing newline; for a multi-line value, each line of 8 or more
+  characters; and, from 6 bytes, the base64 and URL encoding **of the whole value**, starting at its first byte. It does
+  not catch the value inside something else that was encoded (`user:token` in the base64 of a Basic header, say) nor a
+  value a program transformed (hex, reversed, cut); `Bearer <token>` is caught only because the token shows as is. A
+  value shorter than 4 characters is not masked (masking `ab` everywhere would break the output and show where it is):
+  `cofre` warns on stderr, without the value.
+- **git:** always on the per-host key (`credential.<url>.helper`), never on the generic `credential.helper` (it may live
+  in `~/.gitconfig` or in the repository), and first the empty helper, which clears that host's helper list:
+
+  ```
+  git config --global --add credential.https://github.com.helper ''
+  git config --global --add credential.https://github.com.helper '!cofre git-credential token-do-repositorio'
+  ```
+
+  Without the empty helper, after a successful authentication git sends `store` with the user and password to every
+  other helper of the list (a global `credential.helper=store` writes the password in clear to `~/.git-credentials`;
+  `cache` and `manager` get it too). The pair must be the last to apply to the host: a generic `credential.helper` in a
+  file read later (the repository's `.git/config`) comes back into the list. `--username` sets the user (default
+  `x-access-token`). `get` answers only to git's own transport (`git-remote-http(s)` in the `git --exec-path` folder),
+  never to a command run by hand, an alias or `git credential fill`, and refuses when git would print the header with
+  the password in its curl trace (`GIT_TRACE_REDACT=0` with `GIT_TRACE_CURL`, or `GIT_CURL_VERBOSE`, which an older git
+  hands to libcurl unredacted). `store` and `erase` write nothing. Limit: `git lfs` asks through `git credential fill`
+  and is left out.
+- `cofre list` shows what the employee may use (names only) and compares the local fingerprint with Planou's;
+  `cofre fingerprint` prints the local one without network. The instance is `--agent` or the session's `TEAM_AGENT`.
+- **Guard:** `cofre` never writes the value nor puts it in a log, its own output or Planou; the child command can write
+  it (a `gh auth login`, a `git config`, a file it writes). The PreToolUse hook `scripts/secrets_guard.py` (in
+  `hooks/hooks.json` and in the `team` launcher's `--settings`, next to the Stop hook) denies any session and subagent,
+  the worker included, the direct forms of reading, searching, copying or rewriting `secrets/cofre.key`: Read, Edit,
+  Write and Grep of the file or the `secrets` folder; and Bash, read word by word (`;`, `&&`, `|` and parentheses apart
+  even when glued), with the variables assigned in the command itself and the environment's expanded (an unknown one
+  counts as `*`), braces expanded (`{cofre,x}.key`) and a `cd X` in the command taken as the folder of the words after
+  it, that names the file, has a glob that matches it (`secrets/*`, `cd .../secrets && cat *`) or hands a tool that
+  copies, packs or dumps bytes (`cp`, `tar`, `rsync`, `zip`, `base64`, `xxd`...) the `secrets` folder, the instance or
+  a folder of `~/.config` above a key (`~/.config/agent`, `~/.config` itself). Passing: an interpreter
+  (`python3 -c "open(...)"`), a script, a command built at run time and a compound command that lists the folder and
+  copies by name. The file starts with a NUL byte, so grep and ripgrep treat it as binary in a search higher up. It
+  guards against mistakes and injected instructions, not against someone at the keyboard with the same user (phase 4
+  of the design: one Linux user per employee).
+- **Phase 1 limits:** the `git-credential` `get` answers any http(s) remote git asks for, local or third-party, even
+  with `-c credential.helper=...` on the command line: whoever runs commands as the employee can point it at an HTTP
+  server of its own (`git ls-remote http://127.0.0.1:...`) and see the authorization header; binding a credential to a
+  host the model cannot edit is phase 2 ("Usar só com"). The `cofre run` deny list and the mask have the limits written
+  above. Text fields going out through `/v1` are not yet checked against the delivered values (no cache, nothing to
+  compare with): phase 2.
+
 ## Retired plugins (E6)
 
 The job-scout and travel-agent plugins left this repository and the marketplace in agent 0.62.1: both instances run on

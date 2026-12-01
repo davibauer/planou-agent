@@ -278,6 +278,93 @@ da instância; o config da pessoa sempre vence).
 `provisioner.py pair` conecta o computador com o código de Time › Computadores (sem o código no comando, ele
 pergunta oculto ou lê da entrada): grava a credencial (0600, sem mostrar) e o `base_url`; com ela, o provisionador fala com `https://app.planou.com/v1` de qualquer máquina.
 
+## Cofre de credenciais (`cofre`)
+
+O cofre do Planou (Time › Credenciais, Planou PLN1236) guarda senhas e tokens cifrados no navegador da pessoa; cada
+funcionário recebe só o envelope do que a pessoa deu a ele, selado para a chave do computador dele. O lado do
+funcionário é o `scripts/cofre.py` (PLN1253), com libsodium: o PyNaCl (primeiro o da pasta privada abaixo, depois um
+instalado no Python) ou a libsodium do sistema (`apt install libsodium23`, `brew install libsodium`).
+
+- **libsodium em todo computador:** quando o computador não tem nenhuma das duas, o provisionador instala o PyNaCl
+  fixado por hash (`watch_core/vault_requirements.txt`: PyNaCl 1.6.2, que traz a libsodium dentro, e o cffi e o
+  pycparser) numa pasta privada por versão do Python, fora da cópia do plugin: `~/.local/share/planou/pylib/<tag do
+  python>`, com `python3 -m pip install --isolated --target <pasta> --only-binary=:all: --require-hashes -r ...`
+  (nunca `--user`: a PEP 668 recusa no Debian 12 e no Ubuntu 23.04 ou mais novo, e o `--target` fica fora dessa
+  checagem). Faz isso para o Python do próprio provisionador e para o `python3` do PATH, que roda o `cofre`, quando são
+  diferentes. Chega assim também aos computadores que já existem, na volta seguinte do provisionador. Sem o pip
+  (python3 sem o `python3-pip`): a criação segue, a chave do cofre fica para depois e a ficha do funcionário no Planou
+  mostra o motivo no detalhe do estado (`cofre: sem libsodium neste computador e sem o pip do python3...`) até alguém
+  instalar o `python3-pip` ou a `libsodium23`; o provisionador tenta de novo a cada `retry_s` e tira o aviso sozinho.
+- **Chave do cofre:** o provisionador, logo depois de retirar a chave do agente, gera o par X25519 em
+  `secrets/cofre.key` da instância (0600, pasta 0700; nunca trocado depois de criado, porque chave nova apaga os
+  acessos no Planou) e registra a chave pública em `POST /v1/vault/key` com a própria chave do agente (escopo
+  `vault:key`, que só a chave entregue no computador tem). A impressão digital vai para o log do provisionador e é a
+  mesma da ficha do funcionário no Planou. Uma vez por chave do agente: recusa por falta do escopo espera uma chave nova
+  (Gerar chave nova na tela Time), Planou fora do ar tenta de novo na volta seguinte, e a criação nunca para por causa do
+  cofre. Instância ligada à mão (`connect-agent.sh`) ou adotada: `cofre --agent <nome> key`, que faz o mesmo e mostra a
+  impressão digital. O provisionador e o `cofre key` também ligam `~/.local/bin/cofre` ao script, se o nome estiver livre.
+- **Usar:** `cofre run --env GH_TOKEN=token-do-repositorio -- gh pr create ...` pede uma entrega por credencial
+  (`POST /v1/vault/credentials/{id}/delivery`, com a tarefa do `--task` ou a tarefa em andamento), confere que a
+  entrega é da credencial pedida, abre envelope e texto cifrado na memória, confere os ids amarrados no envelope, põe o
+  valor no ambiente do comando e mascara os valores entregues na saída e no erro dele antes de voltarem, inclusive um
+  valor partido entre dois pedaços da saída. Sem cache em disco: cada uso é uma entrega no Registro do Planou. A
+  credencial vai pelo id, pelo slug ou pelo nome. Se uma entrega falha, o comando nem roda. Saída: o código do comando;
+  2 uso ou comando recusado, 3 recusa do Planou (404 sem acesso, sem chave registrada ou inexistente; 403 sem o escopo),
+  4 libsodium, entrega que não abriu ou de outra credencial, 5 rede.
+- **O que o `cofre run` recusa:** o comando roda sem shell, e uma lista negativa recusa as formas diretas: shell,
+  interpretador, `env`, `printenv`, os comandos que rodam outro (`xargs`, `sudo`, `timeout`, `nohup`, `flock`,
+  `unshare`, `chroot`, `nsenter`, `runuser`, `setpriv`, `make`...), `find`/`fd` com `-exec`, `-execdir`, `-ok` ou
+  `-okdir`, `git -c alias.*` (também `-calias.` e `--config-env=alias.`), qualquer argumento em `/proc` (inteiro ou
+  depois do `=`) e qualquer comando rodado de dentro de `/proc`. É proteção contra deslize do próprio agente, **não é
+  sandbox**: passa um programa que roda outro por um caminho dele (`sed` com o comando `e`, `ssh`, `npm run`, `vim -c`,
+  um alias definido num arquivo de config do git ou do `gh`, um Makefile chamado por outra ferramenta) e passa um
+  programa que lê o ambiente por outro caminho.
+- **Máscara:** pega o valor como veio, sem a quebra de linha do fim; num valor de várias linhas, cada linha de 8 ou mais
+  caracteres; e, a partir de 6 bytes, o base64 e a codificação para URL **do valor inteiro**, começando no primeiro
+  byte. Não pega o valor dentro de outra coisa codificada (`usuário:token` em base64 do cabeçalho Basic, por exemplo),
+  nem um valor transformado por um programa (hex, invertido, cortado); `Bearer <token>` só é pego porque o token aparece
+  como veio. Um valor com menos de 4 caracteres não é mascarado (mascarar `ab` em todo lugar estragaria a saída e
+  mostraria onde ele está): o `cofre` avisa no erro, sem o valor.
+- **git:** sempre na chave por host (`credential.<url>.helper`), nunca no `credential.helper` genérico (pode ficar no
+  `~/.gitconfig` ou no repositório), e primeiro o helper vazio, que zera a lista de helpers daquele host:
+
+  ```
+  git config --global --add credential.https://github.com.helper ''
+  git config --global --add credential.https://github.com.helper '!cofre git-credential token-do-repositorio'
+  ```
+
+  Sem o helper vazio, depois de uma autenticação que deu certo o git manda `store` com o usuário e a senha a todos os
+  outros helpers da lista (um `credential.helper=store` global grava a senha em claro no `~/.git-credentials`; `cache`
+  e `manager` também a recebem). O par tem de ser o último a valer para o host: um `credential.helper` genérico num
+  arquivo lido depois (o `.git/config` do repositório) volta para a lista. `--username` muda o usuário (padrão
+  `x-access-token`). O `get` só responde ao transporte do próprio git (`git-remote-http(s)` da pasta do
+  `git --exec-path`), nunca a um comando rodado à mão, a um alias nem ao `git credential fill`, e recusa quando o git
+  mostraria o cabeçalho com a senha no trace do curl (`GIT_TRACE_REDACT=0` com `GIT_TRACE_CURL`, ou `GIT_CURL_VERBOSE`,
+  que um git antigo entrega à libcurl sem redação). `store` e `erase` não gravam nada. Limite: o `git lfs` pede pelo
+  `git credential fill` e fica de fora.
+- `cofre list` mostra o que o funcionário pode usar (só nomes) e confere a impressão digital local com a do Planou;
+  `cofre fingerprint` mostra a local sem rede. A instância é `--agent` ou o `TEAM_AGENT` da sessão.
+- **Guarda:** o `cofre` nunca grava o valor nem o põe no log, na saída dele ou no Planou; o comando filho pode gravar
+  (um `gh auth login`, um `git config`, um arquivo que ele escreve). O hook PreToolUse `scripts/secrets_guard.py` (no
+  `hooks/hooks.json` e no `--settings` do launcher `team`, junto do hook Stop) nega a qualquer sessão e subagent, o
+  worker inclusive, as formas diretas de ler, buscar, copiar ou reescrever o `secrets/cofre.key`: Read, Edit, Write e
+  Grep do arquivo ou da pasta `secrets`; e Bash, lido palavra por palavra (com `;`, `&&`, `|` e parênteses separados
+  mesmo grudados), com as variáveis atribuídas no próprio comando e as do ambiente expandidas (uma desconhecida conta
+  como `*`), chaves expandidas (`{cofre,x}.key`) e um `cd X` no comando valendo como pasta das palavras seguintes, que
+  nomeia o arquivo, tem um glob que o pega (`secrets/*`, `cd .../secrets && cat *`) ou entrega a uma ferramenta que
+  copia, empacota ou despeja bytes (`cp`, `tar`, `rsync`, `zip`, `base64`, `xxd`...) a pasta `secrets`, a instância
+  ou uma pasta do `~/.config` acima de uma chave (`~/.config/agent`, o próprio `~/.config`). Passam: interpretador
+  (`python3 -c "open(...)"`), script, comando montado em tempo de execução e um comando composto que lista a pasta e
+  copia pelo nome. O arquivo começa com um byte nulo, então grep e ripgrep o tratam como binário numa busca mais acima.
+  É proteção contra engano e instrução injetada, não contra quem está no teclado com o mesmo usuário (fase 4 do
+  desenho: um usuário Linux por funcionário).
+- **Limites da fase 1:** o `get` do `git-credential` responde a qualquer remoto http(s) que o git pedir, local ou de
+  terceiros, inclusive com `-c credential.helper=...` na linha de comando: quem roda comandos como o funcionário
+  consegue apontá-lo para um servidor HTTP próprio (`git ls-remote http://127.0.0.1:...`) e ver o cabeçalho de
+  autenticação; amarrar a credencial a um host que o modelo não edita é a fase 2 ("Usar só com"). A lista do
+  `cofre run` e a máscara têm os limites escritos acima. Os campos de texto que saem pela `/v1` ainda não passam por
+  uma máscara dos valores entregues (sem cache, não há o que comparar): fica para a fase 2.
+
 ## Config (schema 1)
 
 | Chave | Para quê |

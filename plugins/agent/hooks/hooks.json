@@ -1,5 +1,5 @@
 {
-  "description": "Agent session never ends a turn with its runner down (PLN0383)",
+  "description": "Agent session never ends a turn with its runner down (PLN0383); nobody reads the vault private key (PLN1253)",
   "hooks": {
     "Stop": [
       {
@@ -8,6 +8,18 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/agent/scripts/stop_guard.py\" --plugin",
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/agent/scripts/secrets_guard.py\"",
+            "timeout": 10
           }
         ]
       }

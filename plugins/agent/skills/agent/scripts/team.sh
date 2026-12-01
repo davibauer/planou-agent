@@ -110,8 +110,13 @@ sid=$(tr -d '[:space:]' < "$ptr")
 # linked into ~/.claude/skills, not installed as a plugin, so the plugin's hooks/hooks.json never loads: the launcher
 # hands the hook to claude itself (--settings adds to the user's settings, never replaces them). TEAM_STOP_GUARD keeps
 # the plugin's copy, when the plugin is installed too, from running a second time.
+# PLN1253: with it the PreToolUse hook that keeps the vault's private key (secrets/cofre.key) away from the session
+# and its subagents (scripts/secrets_guard.py; the plugin's copy running too is harmless).
 guard_settings=$(python3 -c 'import json, shlex, sys
-print(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python3 " + shlex.quote(sys.argv[1]), "timeout": 30}]}]}}))' "$here/stop_guard.py")
+print(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python3 " + shlex.quote(sys.argv[1]), "timeout": 30}]}],
+                            "PreToolUse": [{"matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Bash",
+                                            "hooks": [{"type": "command", "command": "python3 " + shlex.quote(sys.argv[2]), "timeout": 10}]}]}}))' \
+  "$here/stop_guard.py" "$here/secrets_guard.py")
 export TEAM_STOP_GUARD=1
 if [ -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$slug/$sid.jsonl" ]; then
   echo ">> $m: retomando a sessão $sid"
