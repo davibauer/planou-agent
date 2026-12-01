@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Sessao do Teams WEB (refresh token do cliente web) — o que o conector do Power Automate nao alcanca.
 
-Uso: imagens coladas nas mensagens (hostedContents -> objetos do ASM, que o runtime do conector devolve 404) e presenca.
-As MENSAGENS continuam vindo pelo conector (teams_pull.py): esta sessao so' entra para midia/presenca (decisao de 21/09/2026).
+Uso: imagens coladas nas mensagens (hostedContents -> objetos do ASM, que o runtime do conector devolve 404), presenca e
+o ENVIO de uma mensagem (teams_send.py, so' com --confirmo). A LEITURA das mensagens continua pelo conector (teams_pull.py).
 
 Credencial (por perfil): JSON {tenant, client_id, brk_client_id, refresh_token} colado pelo usuario a partir da chamada
 `oauth2/v2.0/token` (grant_type=refresh_token) no DevTools do teams.cloud.microsoft. Um arquivo so' por perfil — o refresh
@@ -64,6 +64,18 @@ def access_token(perfil, scope, client=None):
             os.replace(tmp, p)
     _CACHE[k] = (r['access_token'], datetime.now(timezone.utc) + timedelta(seconds=int(r.get('expires_in', 3000)) - 120))
     return r['access_token']
+
+
+# Teams chat service (the web client's own API). The region is the profile's "chatsvc_regiao" (default amer, the same
+# route the teams source reads conversations from); the Bearer is token_asm, with the locked refresh rotation above.
+CHATSVC = 'https://teams.microsoft.com/api/chatsvc/{regiao}/v1/users/ME/conversations'
+
+
+def chatsvc_base(perfil):
+    d = os.path.join(inbox_paths.base(), 'profiles', perfil)
+    try: regiao = json.load(open(f'{d}/config.json')).get('chatsvc_regiao') or 'amer'
+    except (OSError, ValueError): regiao = 'amer'
+    return CHATSVC.format(regiao=re.sub(r'[^a-z0-9-]', '', regiao.lower()) or 'amer')
 
 
 def token_asm(perfil):

@@ -151,17 +151,25 @@ def refresh():
     json.dump(cache, open(f"{CFG_DIR}/chats.json", "w"), ensure_ascii=False, indent=1)
     return cache
 
-def resolve(quem):
-    # link do Teams (teams.microsoft.com/l/chat/<id>/...) ou o proprio id (19:...@thread.v2 / @unq.gbl.spaces)
-    m = re.search(r"(19:[^/?\s]+@(?:thread\.v2|thread\.skype|unq\.gbl\.spaces))", urllib.parse.unquote(quem))
+CHAT_ID = re.compile(r"(19:[^/?\s]+@(?:thread\.v2|thread\.skype|unq\.gbl\.spaces))")
+
+def candidatos(quem):
+    """Chats do cache do perfil que batem com `quem`: link do Teams (teams.microsoft.com/l/chat/<id>/...) ou o proprio
+    id (19:...@thread.v2 / @unq.gbl.spaces) -> esse chat so'; nome ou topico -> todos que contem os termos (sem acento)."""
+    cache = json.load(open(f"{CFG_DIR}/chats.json"))
+    m = CHAT_ID.search(urllib.parse.unquote(quem))
     if m:
         cid = m.group(1)
-        cache = json.load(open(f"{CFG_DIR}/chats.json"))
         known = next((c for k in ("oneOnOne", "grupos") for c in cache[k] if c["id"] == cid), None)
-        return known or {"nome": "(chat por id)", "id": cid, "ultimo": ""}
-    cache = json.load(open(f"{CFG_DIR}/chats.json"))
+        return [known or {"nome": "(chat por id)", "id": cid, "ultimo": ""}]
     termos = sem_acento(quem).split()
-    cands = [c for k in ("oneOnOne", "grupos") for c in cache[k] if all(t in sem_acento(c["nome"]) for t in termos)]
+    return [c for k in ("oneOnOne", "grupos") for c in cache[k] if all(t in sem_acento(c["nome"]) for t in termos)]
+
+def resolve(quem):
+    cands = candidatos(quem)
+    if len(cands) == 1 and CHAT_ID.search(urllib.parse.unquote(quem)):
+        return cands[0]
+    termos = sem_acento(quem).split()
     if not cands:
         outros = {}
         for p in _perfis():

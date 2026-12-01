@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.146.0 (2026-12-01)
+- work-inbox: `teams_send.py` envia uma mensagem num chat do Teams, só com `--confirmo` (o pedido explícito do usuário para aquela mensagem). Sem ele mostra a prévia e não envia nada; recusa texto com atribuição (também com espaço, sublinhado, markdown ou caractere invisível no meio), mais de um chat e nome que bate em mais de um chat (lista as opções); quebras de linha, marcadores e bloco de código viram o HTML do Teams; `--reply-to` cita uma mensagem do mesmo chat; depois de enviar, imprime o id da mensagem, a hora e o chat; se a resposta do Teams chega quebrada, avisa que a mensagem pode ter entrado e não reenvia.
+
 ## 0.145.0 (2026-12-01)
 - O worker de revisão de código abre com `--role review` (sinônimo `code-review`) em `fila worker-start` e `worker start`, no lugar de `other`, e o Planou passa a mostrá-lo como revisão. Fecha com `worker end`, porque a entrega só aceita `dev` e `integrator`.
 - Contra um Planou antigo que não conhece o papel `review`, o worker abre como `other` com um aviso de uma linha, sem erro, também quando quem abre é o `worker ping`. O aviso do `fila done` sem worker novo pede `--role review` na revisão de código e `--role other` no QA.

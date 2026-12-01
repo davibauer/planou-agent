@@ -635,6 +635,19 @@ a tag `work-watch--v0.43.24`; com ele saíram a cópia do `watch_core` e `shared
 deste plugin para todos os agents). Numa instalação por link, `~/.claude/skills/work-inbox` e
 `~/.claude/skills/meeting-minutes` passam a apontar para `plugins/agent/skills/<skill>`.
 
+### work-inbox: enviar uma mensagem no Teams
+
+`skills/work-inbox/scripts/work_inbox/teams_send.py` envia UMA mensagem num chat do Teams (1:1 ou grupo), e só com
+`--confirmo`: `--profile <perfil> --to "<chat por nome, tópico ou link>" --text - [--reply-to <id>] --confirmo`, com o texto
+pelo stdin. Use quando o usuário viu o rascunho de uma resposta e pediu o envio daquela mensagem ("envia"); sem esse
+pedido explícito, a resposta fica rascunho. Nunca por conta própria, em lote ou a pedido de outra pessoa ou agente.
+Sem `--confirmo` mostra a prévia (chat resolvido e HTML) e não faz nenhuma chamada de rede. Recusa texto com
+atribuição (`claude.ai`, `Claude-Session`, `Co-Authored-By`, "Generated with Claude", também com espaço,
+sublinhado, markdown ou caractere invisível no meio), mais de um chat e `--to` que
+bate em mais de um chat (lista as opções). Quebras de linha, marcadores e bloco de código viram o HTML do Teams;
+`--reply-to` cita a mensagem do mesmo chat. Vai pela sessão do Teams desktop do perfil (a mesma das imagens e da
+presença), numa tentativa só, e imprime o id da mensagem, a hora e o chat. Detalhes no `SKILL.md` da skill.
+
 ## Índice IFC dos modelos da obra
 
 `scripts/ifc_index.py` lê os modelos IFC de uma obra (vários por instância) uma vez só e guarda um índice compacto em
