@@ -17,7 +17,12 @@ Uso:
 Credencial (uma vez por workspace; cria o perfil se nao existir):
   slack_pull.py --profile acme --paths ~/Projects/acme --token xoxc-... --cookie xoxd-...
   * xoxc- (sessao do navegador) EXIGE o cookie `d` (xoxd-...); xoxp-/xoxb- (app) dispensam o cookie.
+  * --cookie aceita tambem o cabecalho Cookie inteiro do navegador ("d=xoxd-...; dbd=...; d-s=..."): os outros cookies
+    vao junto em toda chamada. Workspace que responde HTTP 403 so com o `d` exige o `dbd`, que vence em ~30 min.
   * env SLACK_TOKEN / SLACK_COOKIE tem prioridade sobre o config.json.
+
+Sessao que se renova sozinha (workspace com `dbd`): slack_session.py --profile acme --login, uma vez. Depois disso
+este script pede a renovacao quando o `dbd` esta para vencer ou a API responde 403 / invalid_auth (ver slack_session.py).
 """
 import argparse, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -41,9 +46,14 @@ if _pre("--token") and _pre("--profile") and not os.path.isdir(f"{BASE_DIR}/prof
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import teams_pull as tp  # PERFIL, PERFIL_ORIGEM, CFG_DIR, cfg(), sem_acento, _perfis, _cfg_de
+import slack_session as ss  # cookies extras da sessao (dbd...) e a renovacao pelo navegador guardado; nao importa o Playwright
 from teams_feed import imprime, parse_since, quando_dt
 
 CACHE = f"{tp.CFG_DIR}/slack.json"
+
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/158.0.0.0 Safari/537.36")
+RECUSADA = ("invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive")
 
 def cred():
     c = tp.cfg()
@@ -56,27 +66,60 @@ def cred():
         sys.exit("Token xoxc- (sessao do navegador) exige o cookie `d` (xoxd-...): repetir com --cookie.")
     return tok, ck
 
+def _renovavel():
+    """A sessao do perfil pode ser renovada pelo navegador guardado? Com credencial vinda do ambiente, nao: ela venceria a renovada."""
+    return not (os.environ.get("SLACK_TOKEN") or os.environ.get("SLACK_COOKIE")) and ss.has_session(tp.CFG_DIR)
+
+def _renova(motivo):
+    """Uma renovacao pelo navegador guardado (slack_session.py, em outro processo). (ok, por que nao)."""
+    print(f"[slack] {motivo}: renovando a sessao pelo navegador guardado", file=sys.stderr)
+    return ss.renew(tp.PERFIL, tp.CFG_DIR)
+
+def _como_resolver(porque=""):
+    """O fim da mensagem de credencial recusada: o que a renovacao respondeu, ou como guardar/repor a sessao."""
+    if porque: return " " + porque
+    if ss.has_session(tp.CFG_DIR): return " A credencial veio do ambiente (SLACK_TOKEN/SLACK_COOKIE): a sessao guardada nao foi usada."
+    return (" Sessao do navegador venceu? Pegar token+cookie novos e regravar com --token/--cookie, ou guardar uma sessao que se "
+            f"renova sozinha: python3 {os.path.abspath(ss.__file__)} --profile {tp.PERFIL} --login")
+
 def api(method, **params):
-    tok, ck = cred()
-    headers = {"Authorization": "Bearer " + tok, "Content-Type": "application/x-www-form-urlencoded",
-               "User-Agent": "Mozilla/5.0 (slack_pull)"}
-    if ck: headers["Cookie"] = "d=" + (ck if "%" in ck else urllib.parse.quote(ck, safe=""))  # o navegador manda o xoxd percent-encoded
-    body = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None}).encode()
-    for _ in range(4):
-        req = urllib.request.Request(f"https://slack.com/api/{method}", data=body, headers=headers, method="POST")
+    body_params = {k: v for k, v in params.items() if v is not None}
+    renovou, porque = False, ""           # no maximo uma renovacao por chamada
+    if _renovavel() and ss.due(tp.cfg()):
+        renovou = True; porque = _renova("dbd perto de vencer")[1]
+    for _ in range(5):
+        tok, ck = cred()
+        c = tp.cfg()
+        headers = {"Authorization": "Bearer " + tok, "Content-Type": "application/x-www-form-urlencoded",
+                   "User-Agent": c.get("slack_browser_ua") or USER_AGENT}
+        # o navegador manda o xoxd percent-encoded; os cookies extras do perfil (dbd, d-s, x...) vao junto
+        cookie = ss.cookie_header(ck, None if os.environ.get("SLACK_COOKIE") else c.get("slack_cookies"))
+        if cookie: headers["Cookie"] = cookie
+        req = urllib.request.Request(f"https://slack.com/api/{method}", data=urllib.parse.urlencode(body_params).encode(),
+                                     headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 d = json.load(r)
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 time.sleep(int(e.headers.get("Retry-After", "5"))); continue
+            if e.code == 403 and tok.startswith("xoxc-"):
+                # 403 de corpo vazio: o workspace exige o cookie dbd (curto, assinado para o IP de saida) e ele falta, venceu ou o IP mudou
+                if not renovou and _renovavel():
+                    renovou = True; ok, porque = _renova("HTTP 403 (dbd ausente, vencido ou de outro IP)")
+                    if ok: continue
+                sys.exit(f"Slack recusou a sessao (HTTP 403 em {method}): o workspace exige o cookie `dbd`, que so o navegador renova."
+                         + _como_resolver(porque))
             sys.exit(f"HTTP {e.code} em {method}: {e.read()[:300]}")
         if d.get("ok"): return d
         err = d.get("error", "?")
         if err == "ratelimited":
             time.sleep(5); continue
-        if err in ("invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"):
-            sys.exit(f"Slack recusou a credencial ({err}). Sessao do navegador venceu? Pegar token+cookie novos e regravar com --token/--cookie.")
+        if err in RECUSADA:
+            if not renovou and _renovavel():   # o xoxc pode ter trocado: o navegador guardado tem o atual
+                renovou = True; ok, porque = _renova(f"credencial recusada ({err})")
+                if ok: continue
+            sys.exit(f"Slack recusou a credencial ({err})." + _como_resolver(porque))
         if err == "missing_scope" or err == "not_allowed_token_type":
             sys.exit(f"{method}: {err} — token de app sem escopo; com xoxc- (sessao do usuario) esse metodo funciona.")
         sys.exit(f"{method}: {err}")
@@ -236,14 +279,20 @@ def main():
 
     if a.token or a.cookie or a.paths is not None:
         if a.token: c["slack_token"] = a.token.strip()
-        if a.cookie: c["slack_cookie"] = a.cookie.strip().removeprefix("d=")
+        if a.cookie:   # o valor do `d`, "d=..." ou o cabecalho Cookie inteiro (d + dbd + ...); os extras antigos saem junto com o d antigo
+            d, extras = ss.parse_cookie_arg(a.cookie)
+            if not d: sys.exit("--cookie sem o cookie `d` (xoxd-...).")
+            c["slack_cookie"] = d; c.pop("slack_dbd_exp", None)
+            if extras: c["slack_cookies"] = extras
+            else: c.pop("slack_cookies", None)
         if a.paths is not None: c["paths"] = a.paths
-        json.dump(c, open(f"{tp.CFG_DIR}/config.json", "w"), indent=1); os.chmod(f"{tp.CFG_DIR}/config.json", 0o600)
+        ss.save(tp.CFG_DIR, c)
         if a.token or a.cookie:
             me = api("auth.test")
             c.update({"slack_workspace": me.get("team"), "slack_url": me.get("url"), "slack_user": me.get("user"), "slack_user_id": me.get("user_id")})
+            if me.get("team_id"): c["slack_team_id"] = me["team_id"]
             c.setdefault("conta", f"{me.get('user')}@{me.get('team')} (slack)")
-            json.dump(c, open(f"{tp.CFG_DIR}/config.json", "w"), indent=1)
+            ss.save(tp.CFG_DIR, c)
             print(f"credencial ok: {me.get('user')} em {me.get('team')} ({me.get('url')}). Montando cache...")
             refresh()
         print(f"perfil '{tp.PERFIL}' gravado (paths: {', '.join(c.get('paths') or []) or '-'})"); return
