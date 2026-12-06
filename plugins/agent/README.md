@@ -26,9 +26,9 @@ S=<pasta da skill agent>
 python3 $S/scripts/agent.py <instância> --validate   # confere o config
 python3 $S/scripts/agent.py <instância> --load       # o papel por camada (Regras, Instruções, Habilidades, Memória), na ordem de precedência
 python3 $S/scripts/agent.py <instância> --public-repos  # os repositórios públicos (`public: true` e o `public_repos` antigo)
-python3 $S/scripts/agent.py <instância> --export --dry [--json]  # inventário para levar a instância a outro computador: config e estado (segredos só por nome e tamanho), credenciais citadas no config e da máquina, o que precisa login de novo, workspace e memória (seguindo links), repositórios com mudanças sem commit e worktrees, VPN e caminhos presos a esta máquina; só lê
+python3 $S/scripts/agent.py <instância> --export --dry [--json]  # inventário para levar a instância a outro computador: config e estado (segredos só por nome e tamanho), credenciais citadas no config e da máquina, o que precisa login de novo, workspace e memória (seguindo links), repositórios com mudanças sem commit e worktrees, VPN, caminhos presos a esta máquina e os programas e ambientes que o agente usa (comando, de onde vem e versão; venvs, SDK .NET, navegadores do Playwright); só lê
 python3 $S/scripts/agent.py <instância> --export [--out <pasta>] [--passphrase-file <arquivo>] [--sem-passagem]  # leva a instância para outro computador: exige a passagem data/handoff.md de menos de 4 h (ou --sem-passagem), para o runner e grava a marca runner.stopped, empacota a instância sem cache/, as credenciais de fora citadas no config e as da máquina, o workspace (sem mídia acima de 20 MB), a memória do Claude Code e os repositórios (remote, branch e commit, patch das mudanças sem commit e os commits sem push) em tar | gzip | gpg AES256 com a senha da cópia diária (~/.config/planou-backup/passphrase), sem arquivo em claro em disco; grava em /mnt/<drive do Google Drive>/My Drive/Planou-backup/agentes (ou --out, ou AGENT_EXPORT_DEST), confere o sha256, põe o manifesto em claro ao lado (sem valores) e anota data/moved.json; o Planou não é avisado
-python3 $S/scripts/agent.py <instância> --restore <arquivo> --sem-planou [--passphrase-file <arquivo>] [--cofre-chave-nova | --sem-cofre]  # no outro computador: pede a senha sem eco, decifra numa pasta 0700, manda a instância de mesmo nome para ~/.config/agent-provisioner/departed/, troca o HOME de origem pelo daqui, lista os caminhos /mnt que não existem aqui, clona os repositórios no commit e aplica as mudanças só em árvore limpa (senão deixa o patch ao lado), guarda o bloco planou em _planou_sem_planou, confere o cofre do Planou (a chave do cofre que veio no pacote contra a do Planou; quando ela não veio, não faz nem registra chave nenhuma e diz como seguir; chave nova só com `--cofre-chave-nova`, que derruba os acessos dados à antiga: seção Cofre de credenciais, "Outro computador"), roda --validate e lista os logins; não liga o runner
+python3 $S/scripts/agent.py <instância> --restore <arquivo> --sem-planou [--passphrase-file <arquivo>] [--cofre-chave-nova | --sem-cofre] [--bootstrap]  # no outro computador: pede a senha sem eco, decifra numa pasta 0700, manda a instância de mesmo nome para ~/.config/agent-provisioner/departed/, troca o HOME de origem pelo daqui, lista os caminhos /mnt que não existem aqui, clona os repositórios no commit e aplica as mudanças só em árvore limpa (senão deixa o patch ao lado), guarda o bloco planou em _planou_sem_planou, confere o cofre do Planou (a chave do cofre que veio no pacote contra a do Planou; quando ela não veio, não faz nem registra chave nenhuma e diz como seguir; chave nova só com `--cofre-chave-nova`, que derruba os acessos dados à antiga: seção Cofre de credenciais, "Outro computador"), roda --validate, grava e roda o `data/bootstrap.sh` (o que este computador já tem, o que falta e o comando de cada item; `--bootstrap` recria os venvs) e lista os logins; não liga o runner
 python3 $S/scripts/agent.py <instância> --brief [repo] [--role batch-release] [--model sonnet|default] [--files "<arquivos>"]  # o pedido ao worker, só com o que o papel permite
 python3 $S/scripts/team_agents.py list        # o time em ~/.config/team/agents.json (o que o `team` e o chief-of-staff leem)
 python3 $S/scripts/team_status.py [--json]    # o time numa tabela: sessão, runner, último tick, tokens e versão (o `team-status`)
@@ -53,6 +53,22 @@ turno interrompido com Esc (o Stop não roda). Como entra: o launcher `team` (ta
 `claude` com `--settings`, porque as skills ficam em links em `~/.claude/skills` e não como plugin instalado; o
 `hooks/hooks.json` cobre quem instalou como plugin e fica de fora quando a cópia do launcher roda (`TEAM_STOP_GUARD=1`).
 Sessão aberta sem o launcher e sem o plugin instalado não tem o hook.
+
+Programas e ambientes no outro computador (PLN1234): o pacote não leva programa instalado, só a lista. O `--export --dry`
+mostra, no grupo "Programas e ambientes", os comandos citados no config, no `instructions.md`, no `CONTEXT.md`, nos
+adapters e nos comportamentos ligados (lista fixa: openconnect, chromium, sqlcmd, az, gh, node, dotnet e outros; mais o
+programa de cada comando do config que existe no PATH), com caminho, origem (apt, npm global, `~/.dotnet`,
+`~/.local/bin`, venv) e versão, além dos venvs com as bibliotecas, dos SDKs do .NET e dos navegadores do Playwright.
+Entra só o nome do programa e onde foi citado, nunca o texto da linha, e nenhum programa do config é executado. Do
+bloco `vpn` do config entra só o cliente de VPN que ele nomeia (openconnect, openvpn, wireguard) e a chave, nunca um
+valor. O
+`--restore` grava `data/bootstrap.sh` e o roda só para conferir: `ok` ou `FALTA` com o comando de instalar. Com
+`--bootstrap` (ou depois, `bash data/bootstrap.sh --install`) ele recria os venvs e roda o `npm` nas pastas da
+instância com `package.json`; pacote do sistema (apt, sudo), instalador baixado da rede e pacote global do npm nunca
+são instalados por ele, só o comando aparece. O script pode rodar de novo e sai com 1 enquanto faltar algo; item
+faltando não muda a saída do restore. Limites: programa citado só num comportamento do plugin aparece mesmo sem uso;
+script de `~/.local/bin` só é listado; biblioteca de build local (`+cu121`) entra pela versão pública; pacote de versão
+anterior não traz a lista.
 
 Funcionário levado para outro computador (PLN1215, com o Planou da PLN1213): o heartbeat leva o `host` e o long poll de
 eventos manda `?host=` com o mesmo nome. Quando o Planou responde `moved` (`to_computer`, `at`), porque o funcionário saiu

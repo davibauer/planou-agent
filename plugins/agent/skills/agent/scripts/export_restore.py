@@ -3,7 +3,7 @@
 this computer (PLN1214). Without Planou for now: the computer swap in Planou comes in deliveries 4 to 6, so
 --sem-planou is required and the "planou" block of the restored config is kept aside (key "_planou_sem_planou").
 
-  agent.py <inst> --restore <file> --sem-planou [--passphrase-file <file>] [--cofre-chave-nova | --sem-cofre]
+  agent.py <inst> --restore <file> --sem-planou [--passphrase-file <file>] [--cofre-chave-nova | --sem-cofre] [--bootstrap]
 
 In order:
   1. the passphrase, asked without echo (getpass, handed to gpg through a pipe: never in an argument nor on disk), or
@@ -30,17 +30,23 @@ In order:
      that fell are listed, here and in an alert on Planou; --sem-cofre makes no call to Planou;
   7. touches data/handoff.md when the export had a fresh one (the --load cutoff of 36 h would hide it after a trip),
      writes data/restored.json, runs `agent.py <inst> --validate`, lists the logins to redo with their commands and
-     says how to start the runner. It never starts it.
+     says how to start the runner. It never starts it;
+  8. the system packages and environments (PLN1234, export_deps.py): writes data/bootstrap.sh from the package's
+     dependency list and runs it in check mode, which shows what this computer already has, what is missing and the
+     command that installs each one. Only --bootstrap installs, and only the Python venvs and the node_modules of the
+     instance's own folders; a system package (apt, sudo) is never installed here, its command is printed. A missing
+     dependency does not change the exit code.
 
 Exit: 0 ok; 2 usage; 4 passphrase file; 5 gpg; 10 wrong passphrase or damaged package; 11 runner of an existing
 instance alive; 12 package of another instance or format; 13 restore stopped halfway (the package is intact).
 """
-import getpass, json, os, re, shutil, subprocess, sys, tarfile, time, zlib
+import getpass, json, os, re, shlex, shutil, signal, subprocess, sys, tarfile, time, zlib
 from datetime import datetime
 
 import paths
 import export_inventory as inv
 import export_vault
+import export_deps
 from export_pack import Fail, Gpg, check_pass, new_work, sha256, GIT_ENV, FORMAT
 
 ALLOWED = ('export', 'instance', 'workspace', 'memory', 'creds', 'repos')
@@ -560,17 +566,82 @@ class Restore:
         self.finish(file)
 
 
+BOOTSTRAP_S, BOOTSTRAP_CHECK_S = 3600, 120
+
+
+def bootstrap_run(cmd, limit):
+    """(output, ran out of time). The script runs in a process group of its own: when the time ends the whole group is
+    killed (a pip or an npm still writing would race the person running the script by hand) and what it had already
+    printed is kept."""
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True,
+                             errors='replace', start_new_session=True, env={**os.environ, **GIT_ENV})
+    except OSError as e:
+        return e.__class__.__name__, False
+
+    def kill():
+        try: os.killpg(p.pid, signal.SIGKILL)
+        except OSError: pass
+
+    try:
+        return (p.communicate(timeout=limit)[0] or '').strip(), False
+    except subprocess.TimeoutExpired:
+        kill()
+        try: out = p.communicate(timeout=10)[0]
+        except (subprocess.SubprocessError, OSError, ValueError): out = ''
+        return (out or '').strip(), True
+    except BaseException:                       # Ctrl-C at the restore: the group is not the terminal's, so it would
+        kill()                                  # go on installing alone
+        raise
+
+
+def bootstrap_lines(rs, man, install):
+    """Writes data/bootstrap.sh (and the venvs' requirements in data/bootstrap/) from the package's dependency list and
+    runs it: without --bootstrap it only checks; with it, it also makes the venvs and the instance's node_modules
+    again. Never a system package: the script only prints those commands (export_deps.bootstrap). A missing
+    dependency never fails the restore."""
+    deps = man.get('deps')
+    if not isinstance(deps, dict):
+        return ['-- programas e ambientes: o pacote não traz a lista (export de uma versão anterior); na origem, '
+                f'agent.py {rs.name} --export --dry mostra o que o agente usa']
+    data = os.path.join(rs.b_root, 'data')
+    script, req_dir = os.path.join(data, 'bootstrap.sh'), os.path.join(data, 'bootstrap')
+    try:
+        text, files = export_deps.bootstrap(deps, man.get('login_again'), rs.name,
+                                            datetime.now().strftime('%d/%m/%Y %H:%M'), rs.map, req_dir)
+        if files: os.makedirs(req_dir, exist_ok=True)
+        for n, body in files.items():
+            with open(os.path.join(req_dir, n), 'w', encoding='utf-8') as f: f.write(body)
+        with open(script, 'w', encoding='utf-8') as f: f.write(text)
+        os.chmod(script, 0o700)
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        return [f'aviso: não consegui gravar o bootstrap ({e.__class__.__name__}); confira os programas à mão']
+    L = [f'-- programas e ambientes deste computador ({inv.show(script)}'
+         + (', com --bootstrap: venvs e node_modules da instância recriados)' if install else ', só conferência)')]
+    limit = BOOTSTRAP_S if install else BOOTSTRAP_CHECK_S
+    if install:                                 # its output only comes at the end, and a pip may take long
+        print(f'bootstrap: recriando os venvs e os node_modules da instância; pode levar até {limit // 60 or 1} min e o '
+              'resultado aparece no fim', file=sys.stderr, flush=True)
+    out, timed_out = bootstrap_run(['bash', script, '--sem-logins'] + (['--install'] if install else []), limit)
+    L += [f'  {x}' for x in out.splitlines() if x.strip()]
+    if timed_out:
+        L.append(f'  aviso: o bootstrap passou de {limit // 60 or 1} min e foi interrompido. O script ficou gravado: rode à '
+                 f'mão, quantas vezes precisar: bash {shlex.quote(script)}' + (' --install' if install else ''))
+    return L
+
+
 def parse(rest):
-    opts = {'file': None, 'passfile': None, 'sem_planou': False, 'vault': 'auto'}
+    opts = {'file': None, 'passfile': None, 'sem_planou': False, 'vault': 'auto', 'bootstrap': False}
     i, asked = 0, set()
     while i < len(rest):
         a = rest[i]
         if a in ('--restore', '--passphrase-file') and i + 1 < len(rest):
             opts['file' if a == '--restore' else 'passfile'] = os.path.abspath(os.path.expanduser(rest[i + 1])); i += 2; continue
         if a == '--sem-planou': opts['sem_planou'] = True; i += 1; continue
+        if a == '--bootstrap': opts['bootstrap'] = True; i += 1; continue
         if a in ('--cofre-chave-nova', '--sem-cofre'):         # PLN1280 (export_vault.py)
             opts['vault'] = 'new' if a == '--cofre-chave-nova' else 'off'; asked.add(a); i += 1; continue
-        raise Fail(2, f'uso: agent.py {paths.NAME} --restore <arquivo> --sem-planou [--passphrase-file <arquivo>] [--cofre-chave-nova | --sem-cofre]; '
+        raise Fail(2, f'uso: agent.py {paths.NAME} --restore <arquivo> --sem-planou [--passphrase-file <arquivo>] [--cofre-chave-nova | --sem-cofre] [--bootstrap]; '
                       f'argumento desconhecido: {a}')
     if len(asked) > 1:
         raise Fail(2, '--cofre-chave-nova e --sem-cofre não andam juntas: a primeira registra uma chave nova no Planou, a '
@@ -634,6 +705,8 @@ def restore(opts):
     rc, out = run(sys.executable, os.path.join(paths.SCRIPTS, 'agent.py'), name, '--validate', timeout=300)
     L += [f'  {x}' for x in (out.splitlines() or ['ok'])]
     if rc: L.append(f'  (saiu com {rc}: corrija antes de ligar o runner)')
+    L.append('')
+    L += bootstrap_lines(rs, man, opts['bootstrap'])
     L.append('')
     L.append('-- precisa login de novo neste computador:')
     for e in man.get('login_again') or []: L.append(f'  {e["what"]}: {e["how"]}')

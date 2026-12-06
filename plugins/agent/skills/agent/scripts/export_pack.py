@@ -44,6 +44,7 @@ from datetime import datetime
 import paths
 import export_inventory as inv
 import export_vault
+import export_deps
 
 FORMAT = 1
 DEST_DEFAULT = '/mnt' '/g/My Drive/Planou-backup/agentes'      # the daily copy's Drive folder (state-backup.sh)
@@ -355,6 +356,7 @@ def internal_manifest(raw, inventory, ws, mem, creds, repos, links, handoff, roo
                        'packed': bool(mem.get('exists') and not mem['in_workspace'])} if mem.get('exists') else None,
             'creds': creds, 'repos': repos, 'links': links, 'handoff': handoff,
             'login_again': inventory['credentials']['login_again'], 'pinned': inventory['pinned'],
+            'deps': inventory['dependencies'],       # what the restore's bootstrap checks and installs (PLN1234)
             **export_vault.manifest()}
 
 
@@ -370,7 +372,7 @@ def clear_manifest(inventory, counts, media, repos, handoff, name, size, sha, wa
                       'with_changes': sum(1 for r in repos for x in [r, *r['worktrees']] if x.get('patch')),
                       'unpushed': sum(1 for r in repos for x in [r, *r['worktrees']] if x.get('unpushed'))},
             'handoff': handoff, 'login_again': [{'what': e['what'], 'how': e['how']} for e in inventory['credentials']['login_again']],
-            'pinned': kinds, 'warnings': len(warn)}
+            'pinned': kinds, 'dependencies': export_deps.counts(inventory['dependencies']), 'warnings': len(warn)}
 
 
 def package(gpg, passfile, out_path, build):

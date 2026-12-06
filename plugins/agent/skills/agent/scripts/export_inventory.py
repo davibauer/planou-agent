@@ -19,6 +19,9 @@ Groups (the same dict feeds the text for the person and --json, which delivery 3
                 CONTEXT.md and instructions.md that name a VPN, with the matched word only (never the line)
   pinned        absolute paths tied to this machine (the HOME, /mnt/<drive>/Users/<user>, other /mnt/<drive>) in the
                 config and in the local scripts, which the restore will have to change
+  dependencies  the system packages and environments the instance uses, which never go in the package (export_deps.py,
+                PLN1234): commands cited by the config, the texts, the enabled behaviors and the adapters, with path,
+                origin and version; Python venvs with their packages; .NET SDKs; Playwright browsers
 
 Windows drives (/mnt/<x>) are probed once, each in a child process with a deadline; a drive that does not answer is
 left out (a warning line says so) and nothing on it is touched, not even through a link: every exists/isdir/isfile
@@ -649,6 +652,8 @@ def inventory(raw, errors=()):
            'desktop': desktop_group(raw, workspace),
            'vpn': vpn_group(raw, workspace),
            'pinned': pinned_group(raw, texts)}
+    import export_deps                       # here, not at the top: export_deps imports this module
+    inv['dependencies'] = export_deps.group(raw, workspace, texts)
     d, c = inv['desktop'], inv['credentials']
     total = inv['config']['bytes']
     # only the credentials go in the package (export_pack): the other cited paths are listed, never counted
@@ -776,6 +781,9 @@ def render(inv):
     L.append('-- Caminhos presos a esta máquina')
     if not inv['pinned']: L.append('  nenhum')
     for p in inv['pinned']: L.append(f'  {show(p["where"])}: {p["path"]} ({KIND_TEXT[p["kind"]]})')
+    L.append('')
+    import export_deps
+    L += export_deps.render(inv['dependencies'])
     L.append('')
     L.append(f'Pacote estimado (sem cache, mídia, transcripts e repositórios, que são clonados de novo): {human(inv["package_bytes"])}')
     return L

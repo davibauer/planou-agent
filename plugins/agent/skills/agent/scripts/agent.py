@@ -43,10 +43,13 @@ Usage:
                                         the real export: stops the runner (runner.stopped), packs the instance, its
                                         credentials and its desktop into tar | gzip | gpg AES256 with the daily copy's
                                         passphrase, checks the sha256 at the destination (export_pack.py, PLN1214)
-  agent.py <instance> --restore <file> --sem-planou [--passphrase-file <file>] [--cofre-chave-nova | --sem-cofre]
+  agent.py <instance> --restore <file> --sem-planou [--passphrase-file <file>] [--cofre-chave-nova | --sem-cofre] [--bootstrap]
                                         brings an exported instance here: never writes over (departed/), swaps the
                                         HOME, clones the repositories with their changes, validates; never starts the
-                                        runner (export_restore.py, PLN1214)
+                                        runner (export_restore.py, PLN1214). Ends with the system packages and
+                                        environments the agent used (data/bootstrap.sh: what is here, what is missing
+                                        and how to install); --bootstrap also makes the venvs again, never a system
+                                        package (export_deps.py, PLN1234)
 
 Work-watch instances (behavior "work-watch", E3 of the one-plugin plan) get work-watch's tick as it was in watch.py: the
 same sources and hooks (sources/, hooks/), --pendente pN k=v, --backfill-links, --workspace, the fixed separator

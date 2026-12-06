@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.151.0 (2026-12-06)
+- Levar a instância para outro computador: o inventário (`--export --dry`) passa a listar os programas e ambientes que o agente usa (comandos citados no config, nas instruções, nos adapters e nos comportamentos ligados, com caminho, origem e versão; venvs com as bibliotecas; SDK .NET; navegadores do Playwright), sem mostrar segredo nem rodar comando do config.
+- O `--restore` termina com a conferência desses itens no computador novo: o que já existe, o que falta e o comando para instalar cada um, gravada também em `data/bootstrap.sh`, que pode ser rodado de novo. Com `--bootstrap` (ou `bash data/bootstrap.sh --install`) os venvs e os `node_modules` da instância são recriados; pacote do sistema (apt, sudo) nunca é instalado sozinho, só o comando aparece.
+- Cliente de VPN citado só no bloco `vpn` do config também entra na lista (só o nome, nunca um valor). Com `--bootstrap`, o restore avisa antes de começar que a instalação pode demorar.
+
 ## 0.150.0 (2026-12-06)
 - VPN da empresa em qualquer computador: `scripts/vpn.py --agent <instância> status|up|down` conecta a VPN que a instância declara no bloco `vpn` do config. Usuário e senha vêm do cofre do Planou; o que ainda não está lá cai no arquivo local, com aviso.
 - O código 2FA só é pedido quando o servidor pede: o comando sai com 10, o agente pede o código à pessoa pelo Planou e conecta com ele pela entrada padrão, sem gravar. Sem 2FA, conecta sozinho. Uma tentativa por chamada.
