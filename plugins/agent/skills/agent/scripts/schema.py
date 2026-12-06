@@ -89,7 +89,7 @@ ENTRY_ALIASES = {'tipo': 'type', 'nome': 'name'}
 KNOWN = {'schema', 'live', 'language', 'tz_hours', 'business_hours', 'interval_s', 'session', 'workspace', 'code',
          'sources', 'hooks', 'behaviors', 'behavior_config', 'tools', 'autonomy', 'repos', 'planou', 'runtime',
          'max_reminders', 'agent', 'retry_s', 'videos_dir', 'archive_dir', 'idioma_pagina', 'meetings_keywords',
-         'meetings_include', 'wake', 'suggestions_target', 'repo_discovery', 'source_budget_s'}
+         'meetings_include', 'wake', 'suggestions_target', 'repo_discovery', 'source_budget_s', 'vpn'}
 PAGE_LANGUAGES = ('pt', 'en')
 TOOL_KINDS = ('subagent', 'cli', 'skill', 'mcp', 'other')
 AUTONOMY_KEYS = ('can', 'ask_first', 'never')
@@ -720,6 +720,9 @@ def validate(c, behavior_file=None, adapter_exists=None):
         warn.append(f'"behavior_config.{QA}": {", ".join(k for k in ("setup", "url", "env_url", "env_down") if qa_opts.get(k))} '
                     'sem "env_up" ficam sem efeito quando o ambiente e descoberto (os comandos de ambiente valem em bloco, '
                     'com o "env_up")')
+    if 'vpn' in c:                          # the company VPN of the instance (scripts/vpn.py, PLN1279)
+        import vpn
+        err += vpn.problems(c['vpn'])
     warn += permissions.warnings(c, behavior_file)
     travel = isinstance(c.get('behaviors'), list) and 'flight-price-watch' in c['behaviors']
     unknown = sorted(k for k in c if k not in KNOWN and k not in ALIASES and not k.startswith('_')

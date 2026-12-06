@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.150.0 (2026-12-06)
+- VPN da empresa em qualquer computador: `scripts/vpn.py --agent <instância> status|up|down` conecta a VPN que a instância declara no bloco `vpn` do config. Usuário e senha vêm do cofre do Planou; o que ainda não está lá cai no arquivo local, com aviso.
+- O código 2FA só é pedido quando o servidor pede: o comando sai com 10, o agente pede o código à pessoa pelo Planou e conecta com ele pela entrada padrão, sem gravar. Sem 2FA, conecta sozinho. Uma tentativa por chamada.
+- Cada funcionário tem o próprio túnel: a VPN de uma empresa no ar não conta mais como a de outra. Um túnel que subiu por fora do comando não conta; o primeiro `up` sobe o do funcionário (e pede o código, onde o servidor pede 2FA).
+- Credencial colada com quebra de linha no fim funciona; com quebra no meio, o comando recusa sem mostrar o valor. Se não conectar, o agente não insiste: avisa a pessoa com o motivo.
+- Cliente que é da pessoa (ZTNA ou VPN no Windows): o agente só confere o estado e avisa a pessoa para ligar.
+
 ## 0.149.0 (2026-12-06)
 - Funcionário restaurado em outro computador continua lendo o cofre do Planou. A chave do cofre e a chave do agente já iam no pacote do `--export` (cifrado com a senha da cópia diária); agora o `--restore` também leva o endereço do Planou, devolve as permissões de `secrets/` (0700 e 0600), confere a impressão digital da chave com a do Planou e lista as credenciais liberadas: `cofre list` e `cofre run` funcionam sem selar nada de novo.
 - Chave nova do cofre no `--restore` só com a opção `--cofre-chave-nova`: ele registra a chave nova, lista os acessos que caíram e abre um alerta no Planou com as credenciais a dar de novo (Time › Credenciais › Dar acesso). Quando a chave não veio no pacote e a opção não foi dada, o restore não faz nem registra chave nenhuma, os acessos ficam como estão e a saída diz como seguir (um pacote mais novo com a chave, ou a chave nova de propósito). O `cofre key` passou a listar o que caiu e abrir o mesmo alerta quando troca uma chave que já existia no Planou. `--sem-cofre` restaura sem chamar o Planou.

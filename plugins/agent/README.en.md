@@ -126,6 +126,17 @@ irm https://raw.githubusercontent.com/davibauer/planou-agent/main/install.ps1 | 
 - On macOS the provisioner runs, but its runner-alive check reads `/proc`, which macOS lacks: the runner state on the
   Time screen is not reliable there.
 
+## Company VPN (`vpn`)
+
+`scripts/vpn.py --agent <instance> status|up|down` (PLN1279) connects the company VPN an instance declares in the `vpn`
+object of its `config.json`, the same way on any computer. `kind: openconnect` runs openconnect as a transient systemd
+unit on a tunnel interface of its own (connected = that interface exists and the unit is active, so the VPN of one
+company is never taken for another), with the user and the password delivered by Planou's vault (`credentials`; a credential that is not there yet
+falls back to the local `fallback_env` file, with a warning); `kind: manual` only reads the state of a client the
+person owns (`status` command and `connected` regex) and asks the person to turn it on. The 2FA code is asked only
+when the server asks for one (`otp`: `never`, `always`, `on_challenge`): exit 10, the session asks the person on Planou
+and runs `up --otp-stdin`; one attempt per call. `down` runs only when called. Details in README.md.
+
 ## Credential vault (`cofre`)
 
 Planou's vault (Team › Credentials, Planou PLN1236) keeps passwords and tokens encrypted in the person's browser; each

@@ -427,6 +427,61 @@ instalado no Python) ou a libsodium do sistema (`apt install libsodium23`, `brew
   `cofre run` e a máscara têm os limites escritos acima. Os campos de texto que saem pela `/v1` ainda não passam por
   uma máscara dos valores entregues (sem cache, não há o que comparar): fica para a fase 2.
 
+## VPN da empresa (`vpn`)
+
+Quando uma fonte precisa da rede da empresa, a instância conecta a VPN do mesmo jeito em qualquer computador
+(`scripts/vpn.py`, PLN1279): `python3 $S/scripts/vpn.py --agent <instância> status|up|down`. O que a instância usa
+fica no bloco `vpn` do `config.json` dela (editado só no computador), e nada depende de script solto fora da pasta
+da instância:
+
+```json
+"vpn": {"kind": "openconnect", "client": "openconnect", "protocol": "fortinet",
+        "server": "vpn.example.invalid:10443", "servercert": "pin-sha256:<pino do certificado>",
+        "credentials": {"user": "vpn-empresa-a-usuario", "password": "vpn-empresa-a-senha"},
+        "fallback_env": "~/.config/empresa-a/vpn.env", "otp": "always", "unit": "agent-vpn-empresa-a"}
+```
+
+```json
+"vpn": {"kind": "manual", "client": "cliente ZTNA (Windows)",
+        "status": ["diag-do-cliente.exe", "-f"], "connected": "Tunnel status:: CONNECTED",
+        "ask": "ligar o cliente ZTNA na bandeja do Windows e entrar com a conta da empresa B"}
+```
+
+- **`kind: openconnect`** (a VPN roda aqui): o openconnect sobe como unit transitória do systemd (`unit`, padrão
+  `agent-vpn-<instância>`), que continua depois do comando. Root por `wsl.exe -u root` no WSL e `sudo -n` fora dele
+  (`root` escolhe). Cada instância tem a própria interface de túnel, passada ao openconnect (`interface`; padrão
+  `vpn-<8 dígitos tirados do nome da instância>`), e está conectada quando essa interface existe **e** a unit dela está
+  ativa: a VPN de uma empresa no ar nunca conta como a de outra. Um túnel que subiu por fora do comando (script antigo,
+  `tun0`) não conta: o primeiro `up` sobe o túnel da instância e, onde o servidor pede 2FA, pede o código.
+- **Credenciais:** usuário e senha vêm do cofre do Planou (`credentials`: id, slug ou nome; uma entrega por
+  credencial, com a tarefa em andamento ou `--task`). O que ainda não está no cofre cai no arquivo local
+  `fallback_env` (0600; nomes `VPN_USER` e `VPN_PASS`, ou os de `fallback_keys`), com um aviso que diz qual credencial
+  falta no cofre. Sem as duas fontes: saída 13. A quebra de linha no fim de uma credencial é descartada; com quebra de
+  linha no meio ou byte nulo, o comando recusa com saída 13, sem mostrar o valor. Sem root neste computador, o comando
+  para com saída 12 antes de pedir qualquer entrega ao cofre. A senha vai da memória para um arquivo só do root em
+  `/run`, que a unit lê e que é apagado assim que o túnel sobe ou falha, inclusive quando o comando é interrompido
+  (SIGTERM, SIGHUP); nunca vai para argumento, saída, log ou Planou. O usuário vai no argumento `--user` do
+  openconnect (aparece no `ps` do computador).
+- **2FA só quando o servidor pede** (`otp`): `never` (padrão) conecta sozinho; `always` é o servidor que sempre pede
+  código (sem o código não há tentativa nem entrega do cofre); `on_challenge` tenta com a senha e, se o log do
+  openconnect casa com `challenge` (regex), para e pede o código. Nos dois casos o comando sai com **10**: a sessão pede
+  o código à pessoa pelo Planou (`$PL pergunta ...`) e, com a resposta, roda `vpn --agent <instância> up --otp-stdin`
+  com o código na entrada padrão (nunca em argumento, arquivo ou log; num terminal, `up` pergunta oculto). Uma tentativa
+  por chamada, nunca laço: código recusado sai com 11 e a sessão avisa a pessoa em vez de insistir (o servidor pode
+  travar a conta). O código que a pessoa digita no Planou fica na resposta de lá; o plugin não o grava.
+- **`kind: manual`** (cliente da pessoa, como um ZTNA ou uma VPN no Windows): `status` é o comando (lista, sem shell)
+  que diz o estado e `connected` a regex da saída conectada; a saída do comando nunca é mostrada. `up` sem comando
+  próprio sai com **11** e a frase de `ask`: a sessão avisa a pessoa pelo Planou e confere depois com `status`. `up` e
+  `down` aceitam um comando (lista) quando o cliente deixa ligar sem a pessoa.
+- **`down` só a pedido:** a VPN pode estar em uso por outro worker; nada desliga sozinho.
+- **Saídas:** 0 conectada (ou desligada, no `down`); 1 desconectada (no `up`: não conectou, com as últimas linhas do
+  log só desta tentativa, sem segredo; a sessão não repete e avisa a pessoa); 2 uso ou config; 10 falta o código 2FA;
+  11 depende da pessoa; 12 falta um programa (openconnect, o comando de estado) ou o root; 13 sem credencial, ou
+  credencial com quebra de linha no meio.
+- **Outro computador:** o bloco `vpn` vai com a instância no export; o inventário (`--export --dry`) mostra só as
+  chaves do bloco, nunca os valores. `client` nomeia o programa que o computador novo precisa ter, para a pessoa: a
+  checagem de programas do restore ainda não lê esta chave.
+
 ## Config (schema 1)
 
 | Chave | Para quê |
@@ -444,6 +499,7 @@ instalado no Python) ou a libsodium do sistema (`apt install libsodium23`, `brew
 | `repo_discovery` | `allowed_owners`: donos do GitHub que o agente pode clonar e rodar sem perguntar na descoberta do repositório, além da conta do gh da instância e das organizações dela (`scripts/repo_discovery.py`) |
 | `planou` | `project`, `confidentiality`, `drafts_in_planou`, `publish`, `task_queue`, `conversation`, `links` (regras de link extras para o Planou, `[{pattern, url, label}]`), `agent` (o nome do agente no Planou quando é diferente do nome da instância, como numa instância renomeada antes do Planou: vale no sync, nas chaves das tarefas e dos pedidos e no whoami; padrão, o nome da instância; renomear o agente no Planou e tirar `agent` do config é um passo só, senão o sync sai com um nome que o Planou não reconhece pela chave e as chaves antigas deixam de casar) |
 | `runtime` | `python` (`system` ou `venv`), `requirements` |
+| `vpn` | a VPN da empresa da instância (`scripts/vpn.py`, seção VPN da empresa): `kind` (`openconnect` ou `manual`), servidor, nomes das credenciais no cofre, `otp`, comando de estado; só no computador |
 
 As chaves em português do work-watch (`fontes`, `ganchos`, `intervalo_s`, `fuso_horas`, `comercial`, `sigla`) valem
 como apelido.

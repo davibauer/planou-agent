@@ -63,6 +63,16 @@ Sem instância (`/agent` sozinho): `python3 $S/scripts/agent.py` lista as instâ
 
 - **Saída vazia e exit 0** não acontece (o runner não acorda à toa). `== RUNNER CICLO` sozinho não é conteúdo: só relançar (seção Runner). Exit 2 = `FONTE QUEBRADA (<fonte>): <causa>`:
   dizer a causa e o conserto em uma linha; as outras fontes continuam valendo. `FONTE RECUPERADA` fecha o assunto.
+  Fonte sem rede da empresa numa instância com bloco `vpn` no config (PLN1279): `python3 $S/scripts/vpn.py --agent <instância> status`
+  e, desconectada, `... up`. Saída 0 = conectou sozinha, seguir. Saída 1 no `up` = não conectou: não repetir o `up`
+  (o servidor pode travar a conta); avisar a pessoa pelo Planou com as linhas do log que o comando mostrou (já sem
+  segredo) e seguir com as outras fontes. Saída 12 ou 13 = falta programa, root ou credencial neste computador: avisar
+  do mesmo jeito, com a frase do comando. Saída 10 = o servidor pede o código 2FA: pedir à pessoa
+  pelo Planou (`$PL pergunta`, dizendo de qual VPN é o código) e, com a resposta, `printf '%s\n' <código> | python3
+  $S/scripts/vpn.py --agent <instância> up --otp-stdin`; o código nunca vai para arquivo, nota, memória nem argumento
+  do `vpn`, e não se tenta duas vezes com o mesmo código. Saída 11 = depende da pessoa (cliente dela desligado, ou código
+  recusado): avisar pelo Planou com a frase que o comando deu e conferir depois com `status`, sem insistir. `down` só
+  quando a pessoa pedir.
 - **Blocos das fontes e dos ganchos** (`== ...`): tratar conforme os comportamentos e o `instructions.md`.
 - **`== MUDOU DE COMPUTADOR: <instância> agora roda em <computador>; runner parado aqui`** (PLN1215): o funcionário foi
   levado para outro computador no Planou e o runner deste parou de vez (marca `cache/runner/runner.stopped`, destino em
