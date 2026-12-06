@@ -3,7 +3,7 @@
 this computer (PLN1214). Without Planou for now: the computer swap in Planou comes in deliveries 4 to 6, so
 --sem-planou is required and the "planou" block of the restored config is kept aside (key "_planou_sem_planou").
 
-  agent.py <inst> --restore <file> --sem-planou [--passphrase-file <file>]
+  agent.py <inst> --restore <file> --sem-planou [--passphrase-file <file>] [--cofre-chave-nova | --sem-cofre]
 
 In order:
   1. the passphrase, asked without echo (getpass, handed to gpg through a pipe: never in an argument nor on disk), or
@@ -24,6 +24,10 @@ In order:
      the patch, and the bundle when its commits reached no repository here, stay beside the tree
      (<path>.export-<date>.patch / .bundle) with a warning, worktrees of a repository not restored included;
   6. --sem-planou: the "planou" block goes to "_planou_sem_planou" (the agent runs its sources without Planou);
+     the vault of Planou (PLN1280, export_vault.py): secrets/ back to 0700/0600, Planou's address from the package when
+     this computer has none, and the vault key that came is checked against Planou's; when it did not come nothing is
+     made nor registered (the output says how to go on); only --cofre-chave-nova registers a new one, and the accesses
+     that fell are listed, here and in an alert on Planou; --sem-cofre makes no call to Planou;
   7. touches data/handoff.md when the export had a fresh one (the --load cutoff of 36 h would hide it after a trip),
      writes data/restored.json, runs `agent.py <inst> --validate`, lists the logins to redo with their commands and
      says how to start the runner. It never starts it.
@@ -36,6 +40,7 @@ from datetime import datetime
 
 import paths
 import export_inventory as inv
+import export_vault
 from export_pack import Fail, Gpg, check_pass, new_work, sha256, GIT_ENV, FORMAT
 
 ALLOWED = ('export', 'instance', 'workspace', 'memory', 'creds', 'repos')
@@ -541,6 +546,8 @@ class Restore:
         self.move_existing_instance()
         os.makedirs(os.path.dirname(self.b_root), exist_ok=True)
         shutil.move(os.path.join(self.st, 'instance'), self.b_root)
+        n = export_vault.secure(self.b_root)    # now, before the clones: a failure in a later step must not leave the package's modes
+        if n: self.notes.append(f'permissões de secrets/ corrigidas ({n}): pasta 0700, arquivos 0600')
         if self.b_ws: self.place_root('workspace', self.b_ws)
         self.place_memory()
         self.place_creds(machine=True)
@@ -554,15 +561,20 @@ class Restore:
 
 
 def parse(rest):
-    opts = {'file': None, 'passfile': None, 'sem_planou': False}
-    i = 0
+    opts = {'file': None, 'passfile': None, 'sem_planou': False, 'vault': 'auto'}
+    i, asked = 0, set()
     while i < len(rest):
         a = rest[i]
         if a in ('--restore', '--passphrase-file') and i + 1 < len(rest):
             opts['file' if a == '--restore' else 'passfile'] = os.path.abspath(os.path.expanduser(rest[i + 1])); i += 2; continue
         if a == '--sem-planou': opts['sem_planou'] = True; i += 1; continue
-        raise Fail(2, f'uso: agent.py {paths.NAME} --restore <arquivo> --sem-planou [--passphrase-file <arquivo>]; '
+        if a in ('--cofre-chave-nova', '--sem-cofre'):         # PLN1280 (export_vault.py)
+            opts['vault'] = 'new' if a == '--cofre-chave-nova' else 'off'; asked.add(a); i += 1; continue
+        raise Fail(2, f'uso: agent.py {paths.NAME} --restore <arquivo> --sem-planou [--passphrase-file <arquivo>] [--cofre-chave-nova | --sem-cofre]; '
                       f'argumento desconhecido: {a}')
+    if len(asked) > 1:
+        raise Fail(2, '--cofre-chave-nova e --sem-cofre não andam juntas: a primeira registra uma chave nova no Planou, a '
+                      'segunda não chama o Planou; escolha uma')
     if not opts['file']: raise Fail(2, f'uso: agent.py {paths.NAME} --restore <arquivo> --sem-planou')
     if not opts['sem_planou']:
         raise Fail(2, 'por enquanto só existe --restore <arquivo> --sem-planou (a troca de computador no Planou vem nas '
@@ -615,6 +627,8 @@ def restore(opts):
     if rs.absent:
         L.append('caminho ausente (não existe neste computador; ajuste o config ou crie):')
         L += [f'  {a}' for a in rs.absent]
+    L.append('')
+    L += export_vault.restore_step(name, rs.b_root, man, opts['vault'], lambda p: rs.departed(p, '-cofre.key'))
     L.append('')
     L.append(f'-- agent.py {name} --validate')
     rc, out = run(sys.executable, os.path.join(paths.SCRIPTS, 'agent.py'), name, '--validate', timeout=300)

@@ -5,6 +5,10 @@
                                                0600) and registers its public key on Planou (vault:key scope); the same
                                                key again changes nothing. Prints the fingerprint, the one the
                                                employee's page shows. The provisioner does the same by itself.
+                                               A key that replaces another one on Planou (an instance
+                                               restored without its key, PLN1280) drops the accesses: the names
+                                               that fell are listed and an alert on Planou tells the person where
+                                               to give them again (watch_core/vault_rekey.py).
   cofre [--agent NOME] fingerprint             the local fingerprint, no network
   cofre [--agent NOME] list                    what this employee may use (names, never a value)
   cofre [--agent NOME] run [--task PID] --env NOME=<credencial> [--env ...] -- <comando> [args...]
@@ -47,6 +51,7 @@ if SCRIPTS not in sys.path: sys.path.insert(0, SCRIPTS)
 from watch_core import config as wc     # noqa: E402
 from watch_core import vault            # noqa: E402
 from watch_core import vault_import     # noqa: E402
+from watch_core import vault_rekey      # noqa: E402
 
 NAME_RE = re.compile(r'[a-z0-9][a-z0-9_-]{0,60}')
 ENV_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -162,7 +167,7 @@ def link_command(target=None):
 
 def cmd_key(inst, _a):
     try:
-        res = vault.register(inst.root, inst.client(), host())
+        res = vault_rekey.register(inst.root, inst.client(), host(), inst.name)
     except vault.SodiumMissing as e:
         raise Stop(EXIT_CRYPTO, str(e)) from None
     except vault.VaultError as e:
@@ -179,8 +184,7 @@ def cmd_key(inst, _a):
     print(f'{inst.name}: chave do cofre {"registrada" if res.get("created") else "ja registrada"} no Planou'
           f'{" (par novo, " + vault.key_path(inst.root) + ")" if res["created_key"] else ""}')
     print(f'impressao digital: {fp}  (confira com a ficha do funcionario no Planou)')
-    if res.get('changed'):
-        print(f'a chave mudou: {res.get("grants_removed") or 0} acesso(s) removido(s); a pessoa precisa dar o acesso de novo')
+    for line in vault_rekey.lines(res, inst.name): print(line)
     link_command()
     return 0
 

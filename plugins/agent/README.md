@@ -28,7 +28,7 @@ python3 $S/scripts/agent.py <instância> --load       # o papel por camada (Regr
 python3 $S/scripts/agent.py <instância> --public-repos  # os repositórios públicos (`public: true` e o `public_repos` antigo)
 python3 $S/scripts/agent.py <instância> --export --dry [--json]  # inventário para levar a instância a outro computador: config e estado (segredos só por nome e tamanho), credenciais citadas no config e da máquina, o que precisa login de novo, workspace e memória (seguindo links), repositórios com mudanças sem commit e worktrees, VPN e caminhos presos a esta máquina; só lê
 python3 $S/scripts/agent.py <instância> --export [--out <pasta>] [--passphrase-file <arquivo>] [--sem-passagem]  # leva a instância para outro computador: exige a passagem data/handoff.md de menos de 4 h (ou --sem-passagem), para o runner e grava a marca runner.stopped, empacota a instância sem cache/, as credenciais de fora citadas no config e as da máquina, o workspace (sem mídia acima de 20 MB), a memória do Claude Code e os repositórios (remote, branch e commit, patch das mudanças sem commit e os commits sem push) em tar | gzip | gpg AES256 com a senha da cópia diária (~/.config/planou-backup/passphrase), sem arquivo em claro em disco; grava em /mnt/<drive do Google Drive>/My Drive/Planou-backup/agentes (ou --out, ou AGENT_EXPORT_DEST), confere o sha256, põe o manifesto em claro ao lado (sem valores) e anota data/moved.json; o Planou não é avisado
-python3 $S/scripts/agent.py <instância> --restore <arquivo> --sem-planou [--passphrase-file <arquivo>]  # no outro computador: pede a senha sem eco, decifra numa pasta 0700, manda a instância de mesmo nome para ~/.config/agent-provisioner/departed/, troca o HOME de origem pelo daqui, lista os caminhos /mnt que não existem aqui, clona os repositórios no commit e aplica as mudanças só em árvore limpa (senão deixa o patch ao lado), guarda o bloco planou em _planou_sem_planou, roda --validate e lista os logins; não liga o runner
+python3 $S/scripts/agent.py <instância> --restore <arquivo> --sem-planou [--passphrase-file <arquivo>] [--cofre-chave-nova | --sem-cofre]  # no outro computador: pede a senha sem eco, decifra numa pasta 0700, manda a instância de mesmo nome para ~/.config/agent-provisioner/departed/, troca o HOME de origem pelo daqui, lista os caminhos /mnt que não existem aqui, clona os repositórios no commit e aplica as mudanças só em árvore limpa (senão deixa o patch ao lado), guarda o bloco planou em _planou_sem_planou, confere o cofre do Planou (a chave do cofre que veio no pacote contra a do Planou; quando ela não veio, não faz nem registra chave nenhuma e diz como seguir; chave nova só com `--cofre-chave-nova`, que derruba os acessos dados à antiga: seção Cofre de credenciais, "Outro computador"), roda --validate e lista os logins; não liga o runner
 python3 $S/scripts/agent.py <instância> --brief [repo] [--role batch-release] [--model sonnet|default] [--files "<arquivos>"]  # o pedido ao worker, só com o que o papel permite
 python3 $S/scripts/team_agents.py list        # o time em ~/.config/team/agents.json (o que o `team` e o chief-of-staff leem)
 python3 $S/scripts/team_status.py [--json]    # o time numa tabela: sessão, runner, último tick, tokens e versão (o `team-status`)
@@ -303,6 +303,44 @@ instalado no Python) ou a libsodium do sistema (`apt install libsodium23`, `brew
   (Gerar chave nova na tela Time), Planou fora do ar tenta de novo na volta seguinte, e a criação nunca para por causa do
   cofre. Instância ligada à mão (`connect-agent.sh`) ou adotada: `cofre --agent <nome> key`, que faz o mesmo e mostra a
   impressão digital. O provisionador e o `cofre key` também ligam `~/.local/bin/cofre` ao script, se o nome estiver livre.
+- **Outro computador (PLN1280):** o funcionário restaurado em qualquer computador continua lendo o cofre, de dois jeitos.
+  - *A chave viaja (padrão, sem trabalho para a pessoa).* `secrets/cofre.key` e `secrets/planou.env` são arquivos da
+    instância: vão dentro do pacote do `--export` (tar, gzip e gpg simétrico AES256 com a senha da cópia diária, sem
+    arquivo em claro em disco; o manifesto em claro ao lado não leva nome de arquivo, endereço nem valor) e na cópia
+    diária do Planou (`state-backup.sh`, que leva `~/.config/agent/<instância>` com `secrets/`, cifrada do mesmo jeito).
+    O `--restore` põe `secrets/` de volta em 0700 e os arquivos em 0600, grava o endereço do Planou do pacote em
+    `planou.base_url` do watch-core quando o computador não tem um (só o `cofre` usa; o Planou segue desligado para o
+    runner com `--sem-planou`), compara a impressão digital da chave com a do Planou e lista as credenciais liberadas.
+    Igual: `cofre list` e `cofre run` funcionam como antes, nada é selado de novo. Diferente (a chave foi trocada depois
+    do pacote): só avisa, não muda nada aqui nem no Planou.
+  - *A chave não veio no pacote.* O `--restore` não faz par novo nem registra nada: uma chave nova derrubaria os
+    acessos do computador que segue com a antiga, então nunca é escolha dele. Ele só lê (um GET) a chave que o Planou
+    tem e as credenciais liberadas, diz quais cairiam e como seguir: restaurar um pacote ou a cópia diária mais nova
+    que tenha `secrets/cofre.key` (os acessos continuam), ou pedir a chave nova de propósito (`--cofre-chave-nova` no
+    restore, ou `cofre --agent <nome> key` depois), sabendo que os dois derrubam os acessos.
+  - *Chave nova, só com `--cofre-chave-nova`.* A chave do pacote, quando veio, vai para
+    `~/.config/agent-provisioner/departed/<instância>-<data>-cofre.key` (nunca é apagada) e o `--restore` faz o par novo
+    e registra, como o `cofre key`. O Planou apaga os acessos selados para a chave antiga e só a pessoa sela de novo,
+    no navegador dela: antes de registrar, os nomes do que o funcionário podia usar são lidos, a saída lista os que
+    caíram com o caminho na tela (Time › Credenciais › Dar acesso) e um alerta no Planou (`vault_rekey`, um por chave
+    nova) leva a mesma lista. Com a confidencialidade `minimum` o Planou guarda só o título neutro do alerta (ele responde
+    com `warnings`): a saída diz que o alerta foi sem a lista e os nomes ficam só nela. O restore pergunta
+    ao Planou antes (uma leitura). Planou fora do ar: nenhum par é feito, a chave do pacote fica no lugar, nada muda lá,
+    o restore termina e diz o comando para depois (`cofre --agent <nome> key`, que faz a mesma coisa: registra, lista o
+    que caiu e abre o alerta). Chave nova recusada pelo Planou (4xx, como a chave do agente sem `vault:key`): a chave do
+    pacote volta ao lugar e a saída diz qual chave pegar. Resposta perdida no meio do registro (rede, timeout, 5xx): não
+    dá para saber se a chave nova entrou, então o par novo fica, a chave do pacote segue em `departed/` e a saída manda
+    conferir com `cofre --agent <nome> list`, com os nomes do que caiu se ela entrou (nesse caso sem alerta no Planou).
+  - `--sem-cofre` não chama o Planou (só permissões e endereço): para ensaiar um pacote num computador que não é a
+    casa nova dele. Cuidado com pacote antigo: um pacote feito ANTES de o funcionário ter chave do cofre chega sem
+    ela. O restore não registra nada sozinho e os acessos do computador que segue em uso ficam; quem derruba é o
+    `--cofre-chave-nova` ou o `cofre key` rodado nesse computador novo, por isso só use um dos dois quando a casa
+    nova for mesmo essa.
+  - *O que protege a chave no caminho:* a senha da cópia diária (`~/.config/planou-backup/passphrase`), uma só para
+    todos os pacotes e para a cópia diária. Quem tem um pacote e essa senha tem a chave do cofre e a chave do agente
+    daquele funcionário, isto é, lê o que a pessoa deu a ele (nunca o cofre inteiro: a chave do cofre da pessoa não
+    sai do navegador). Se a senha vazar: `--cofre-chave-nova` em cada funcionário (ou Gerar chave nova na tela Time) e
+    trocar os valores das credenciais que ele usava.
 - **Usar:** `cofre run --env GH_TOKEN=token-do-repositorio -- gh pr create ...` pede uma entrega por credencial
   (`POST /v1/vault/credentials/{id}/delivery`, com a tarefa do `--task` ou a tarefa em andamento), confere que a
   entrega é da credencial pedida, abre envelope e texto cifrado na memória, confere os ids amarrados no envelope, põe o

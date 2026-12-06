@@ -43,6 +43,7 @@ from datetime import datetime
 
 import paths
 import export_inventory as inv
+import export_vault
 
 FORMAT = 1
 DEST_DEFAULT = '/mnt' '/g/My Drive/Planou-backup/agentes'      # the daily copy's Drive folder (state-backup.sh)
@@ -353,7 +354,8 @@ def internal_manifest(raw, inventory, ws, mem, creds, repos, links, handoff, roo
                        'in_workspace': mem['in_workspace'], 'link_to': mem.get('link_to'),
                        'packed': bool(mem.get('exists') and not mem['in_workspace'])} if mem.get('exists') else None,
             'creds': creds, 'repos': repos, 'links': links, 'handoff': handoff,
-            'login_again': inventory['credentials']['login_again'], 'pinned': inventory['pinned']}
+            'login_again': inventory['credentials']['login_again'], 'pinned': inventory['pinned'],
+            **export_vault.manifest()}
 
 
 def clear_manifest(inventory, counts, media, repos, handoff, name, size, sha, warn):

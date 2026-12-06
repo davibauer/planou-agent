@@ -43,7 +43,7 @@ Usage:
                                         the real export: stops the runner (runner.stopped), packs the instance, its
                                         credentials and its desktop into tar | gzip | gpg AES256 with the daily copy's
                                         passphrase, checks the sha256 at the destination (export_pack.py, PLN1214)
-  agent.py <instance> --restore <file> --sem-planou [--passphrase-file <file>]
+  agent.py <instance> --restore <file> --sem-planou [--passphrase-file <file>] [--cofre-chave-nova | --sem-cofre]
                                         brings an exported instance here: never writes over (departed/), swaps the
                                         HOME, clones the repositories with their changes, validates; never starts the
                                         runner (export_restore.py, PLN1214)
