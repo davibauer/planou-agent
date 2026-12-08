@@ -222,7 +222,7 @@ def erro_arquivar(ts):
     """Erro deixado pelo ultimo job deste video (lido uma vez e apagado), ou None."""
     err = _arquivo_job(ts)[1]
     try:
-        with open(err) as f: msg = f.read().strip()
+        with open(err, encoding='utf-8', errors='replace') as f: msg = f.read().strip()
     except OSError:
         return None
     try: os.unlink(err)

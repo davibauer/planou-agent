@@ -119,6 +119,9 @@ prazo estourado vira `FONTE QUEBRADA (<fonte>): drive <X> sem resposta (lendo <a
 vídeo e de arquivo são lidas só por metadados; um vídeo só é aberto (`ffprobe`, uma vez), transcrito ou arquivado
 quando tamanho e data não mudaram desde o tick anterior e a data tem mais de 60 s (`ATA_ESTAVEL_S`), sem `.part` ou
 `.tmp` ao lado. A cópia para a pasta de arquivo roda num processo à parte (`watch_core/archive_job.py`), fora do tick.
+O original só sai da pasta de vídeos depois de lido de novo nesse processo e de bater com a cópia do arquivo (PLN1297):
+o tamanho anotado pelo tick nunca decide apagar. Gravação que mudou de tamanho desde o registro ou durante a cópia fica
+onde está, e o tick avisa com `arquivar: origem mantida: ...`; cópia parcial que ficou no arquivo é refeita.
 
 Fonte lenta (PLN0385): o estado é gravado ao fim de cada fonte, e não só no fim do tick, para que o tick morto pelo
 teto do runner não congele o cursor das fontes que já terminaram. Cada fonte tem um orçamento de tempo: metade do teto

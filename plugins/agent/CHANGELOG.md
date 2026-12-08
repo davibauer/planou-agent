@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.152.2 (2026-12-08)
+- Gravações: o arquivamento não apaga mais o vídeo original com base num tamanho antigo (PLN1297). Antes, se a pasta de arquivo já tinha uma cópia com o tamanho anotado pelo tick, o original era apagado sem conferência; uma cópia parcial com o tamanho lido durante a gravação custava o vídeo completo. Agora o `archive_job.py` lê o original de novo na hora e só o apaga quando ele bate com a cópia do arquivo: tamanho igual depois da cópia, ou conteúdo idêntico byte a byte quando a cópia já estava lá.
+- Gravação que mudou de tamanho desde o registro do tick, ou durante a cópia, não é arquivada: o original fica onde está, a cópia parcial é descartada e o tick avisa com `arquivar: origem mantida: ...` e os tamanhos. Cópia parcial que ficou na pasta de arquivo é refeita quando o original está parado; um vídeo maior que o original no destino nunca é trocado.
+
 ## 0.152.1 (2026-12-08)
 - Slack: o pedido de outra pessoa numa thread aberta por você deixa de ser dado como "você respondeu" a cada tick. A mensagem que abriu a thread, sua e anterior ao pedido, não conta mais como resposta; só mensagem sua depois do pedido resolve a pendência.
 
