@@ -142,7 +142,9 @@ def tick_slack(s, desde, dry):
                 resolve(p, agora, 'voce respondeu'); resolvidas.append((p, 'voce respondeu')); continue
             try: h = sp.historico(p['ref'], 1)
             except SystemExit: continue
-            if h and h[0].get('user') == me:
+            # the channel history shows a thread by its parent, so a parent of mine older than the request (the thread I
+            # opened) is not an answer: the last message has to come after the pending (PLN1296)
+            if h and h[0].get('user') == me and float(h[0].get('ts') or 0) > desde_p:
                 resolve(p, agora, 'voce respondeu'); resolvidas.append((p, 'voce respondeu'))
         # enfileira: DM, @mencao ou resposta em thread sua, ultima msg nao e minha
         for c in out:

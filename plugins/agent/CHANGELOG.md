@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.152.1 (2026-12-08)
+- Slack: o pedido de outra pessoa numa thread aberta por você deixa de ser dado como "você respondeu" a cada tick. A mensagem que abriu a thread, sua e anterior ao pedido, não conta mais como resposta; só mensagem sua depois do pedido resolve a pendência.
+
 ## 0.152.0 (2026-12-06)
 - work-inbox: o Slack de workspace que exige o cookie `dbd` volta a funcionar e a sessão se renova sozinha. Esses workspaces (SSO, proteção de endpoint) respondem HTTP 403 sem corpo a toda chamada que leva só o cookie `d`; o `dbd` vence em cerca de 30 minutos, é assinado para o IP de saída e só o navegador renova. `slack_session.py --profile <perfil> --login` guarda, uma vez, uma sessão do Slack num navegador só do work-inbox; daí em diante o `slack_pull.py` (e as fontes e ganchos de Slack dos agents) pede a renovação quando o `dbd` vence em menos de 5 minutos ou a API responde 403 ou `invalid_auth`, no máximo uma vez por chamada, e repete a chamada com a sessão nova.
 - A renovação abre o Slack no navegador guardado, escondido, e copia os cookies e o token atual para o `config.json` do perfil (gravação atômica, 0600) só depois de o `auth.test` aceitar. Roda em outro processo, com trava, com teto de memória (3 GB, sem swap) e não começa com pouca memória livre. Sessão do navegador vencida de verdade vira a mensagem com o comando do login, e o navegador não é aberto de novo por 10 minutos.
