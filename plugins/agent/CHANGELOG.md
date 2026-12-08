@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.153.0 (2026-12-08)
+- Ritmo da cota semanal, por agente (PLN1281): acima do ritmo (a parte da semana que já passou), o agente não começa tarefa nova nem abre worker de dev novo. `fila started` de tarefa que ainda não começou e `fila worker-start` ou `worker start` com `--role dev` respondem `ESPERE: acima do ritmo: X% usado, ritmo Y%, volta por volta de HH:MM` (saída 6). Tarefa que já começou neste agente (também a que volta de uma espera ou da pausa do teto de custo), retrabalho, revisão, QA e integrador seguem.
+- Antes de abrir um worker de dev a sessão confere o ritmo na linha `CANAL` do `--brief`, também para a tarefa aberta com `tarefa nova --fila`; se o `ESPERE` do `worker-start` chegar com o worker já aberto, ela para esse worker e tenta depois da hora dita.
+- Bloco `pace` no config da instância (`{"enabled": true|false, "may_exceed": true|false}`; sem ele, ligado e sem permissão de passar), reconhecido pelo `--validate`. As opções da ficha do funcionário no Planou descem pelo heartbeat e valem sobre o config, sem reescrever o arquivo.
+- A linha `CANAL` do `--brief` termina com o ritmo de agora, e o heartbeat conta ao Planou quando o agente está segurando trabalho novo.
+- Na atualização: tarefa que começou antes desta versão e está em `blocked` (esperando uma resposta ou na pausa do teto de custo) na hora em que o agente atualiza ainda não tem a marca de "já começou" e é barrada uma vez se voltar acima do ritmo; depois do primeiro `fila started` aceito ela segue como as outras.
+
 ## 0.152.2 (2026-12-08)
 - Gravações: o arquivamento não apaga mais o vídeo original com base num tamanho antigo (PLN1297). Antes, se a pasta de arquivo já tinha uma cópia com o tamanho anotado pelo tick, o original era apagado sem conferência; uma cópia parcial com o tamanho lido durante a gravação custava o vídeo completo. Agora o `archive_job.py` lê o original de novo na hora e só o apaga quando ele bate com a cópia do arquivo: tamanho igual depois da cópia, ou conteúdo idêntico byte a byte quando a cópia já estava lá.
 - Gravação que mudou de tamanho desde o registro do tick, ou durante a cópia, não é arquivada: o original fica onde está, a cópia parcial é descartada e o tick avisa com `arquivar: origem mantida: ...` e os tamanhos. Cópia parcial que ficou na pasta de arquivo é refeita quando o original está parado; um vídeo maior que o original no destino nunca é trocado.

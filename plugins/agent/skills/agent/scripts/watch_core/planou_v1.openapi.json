@@ -731,6 +731,35 @@
                     },
                     "description": "The heavy tick: how often the runner looks at its sources. The employee's settings show it in words (Confere as fontes a cada 5 min) and, with editable true, let the person change it: the change comes back as agent_docs_changed with kind tick, name interval_s and content the new interval in seconds as decimal text (e.g. 600), answered with POST /agent/docs/ack like any other edit. An invalid object is dropped, never a refusal.",
                     "nullable": true
+                  },
+                  "pace": {
+                    "required": [
+                      "holding"
+                    ],
+                    "type": "object",
+                    "properties": {
+                      "holding": {
+                        "type": "boolean"
+                      },
+                      "until": {
+                        "type": "string",
+                        "description": "With holding true (required then): when the pace catches up with what was used and new work may start again. At most 8 days ahead.",
+                        "format": "date-time",
+                        "nullable": true
+                      },
+                      "used_pct": {
+                        "type": "number",
+                        "description": "The share of the week's quota already used.",
+                        "nullable": true
+                      },
+                      "pace_pct": {
+                        "type": "number",
+                        "description": "The share of the week that already passed.",
+                        "nullable": true
+                      }
+                    },
+                    "description": "The weekly quota pace as the runner sees it: holding true while it starts no new work because the subscription's week is used above the share of the week that passed (only with the employee's pace option on and without the permission to exceed). The employee's sheet shows it until until. holding false clears it. An invalid object is dropped, never a refusal.",
+                    "nullable": true
                   }
                 }
               }
@@ -7722,6 +7751,35 @@
             },
             "description": "The heavy tick: how often the runner looks at its sources. The employee's settings show it in words (Confere as fontes a cada 5 min) and, with editable true, let the person change it: the change comes back as agent_docs_changed with kind tick, name interval_s and content the new interval in seconds as decimal text (e.g. 600), answered with POST /agent/docs/ack like any other edit. An invalid object is dropped, never a refusal.",
             "nullable": true
+          },
+          "pace": {
+            "required": [
+              "holding"
+            ],
+            "type": "object",
+            "properties": {
+              "holding": {
+                "type": "boolean"
+              },
+              "until": {
+                "type": "string",
+                "description": "With holding true (required then): when the pace catches up with what was used and new work may start again. At most 8 days ahead.",
+                "format": "date-time",
+                "nullable": true
+              },
+              "used_pct": {
+                "type": "number",
+                "description": "The share of the week's quota already used.",
+                "nullable": true
+              },
+              "pace_pct": {
+                "type": "number",
+                "description": "The share of the week that already passed.",
+                "nullable": true
+              }
+            },
+            "description": "The weekly quota pace as the runner sees it: holding true while it starts no new work because the subscription's week is used above the share of the week that passed (only with the employee's pace option on and without the permission to exceed). The employee's sheet shows it until until. holding false clears it. An invalid object is dropped, never a refusal.",
+            "nullable": true
           }
         }
       },
@@ -7789,6 +7847,14 @@
             "items": {
               "type": "string"
             },
+            "nullable": true
+          },
+          "pace": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/V1Pace"
+              }
+            ],
             "nullable": true
           }
         }
@@ -11753,6 +11819,22 @@
           "at": {
             "type": "string",
             "format": "date-time"
+          }
+        },
+        "nullable": true
+      },
+      "V1Pace": {
+        "required": [
+          "enabled",
+          "may_exceed"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "may_exceed": {
+            "type": "boolean"
           }
         },
         "nullable": true

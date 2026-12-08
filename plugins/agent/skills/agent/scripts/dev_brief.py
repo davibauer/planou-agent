@@ -401,9 +401,11 @@ def channel(cfg, repo, model=None):
     """PLN1032: the CANAL line on top of the brief (watch_core.api_channel): Agent(worker) or claude-api, decided from
     the weekly quota and the API credit, with the ready command; the --add-dir are the instance's workspace and, for a
     dev repo, its worktrees folder and its path (the ones that exist). Any failure is the agent channel, said so."""
-    from watch_core import api_channel
+    from watch_core import api_channel, pace
     try:
+        import paths
         d = api_channel.decide()
+        d = api_channel.with_pace(d, pace.in_force(paths.ROOT, (cfg or {}).get('pace')))   # PLN1281: on the same line
     except Exception as e:
         return [f'CANAL: agent (cota nao conferida: {type(e).__name__}): Agent(worker) pela assinatura']
     if d['channel'] != 'claude-api': return api_channel.lines(d)

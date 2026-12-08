@@ -118,6 +118,25 @@ Projeto novo com o mesmo jeito de trabalhar: uma entrada nova em `repos`, sem c�
 
 ## Ao delegar
 
+Antes de abrir worker de dev, conferir o ritmo da cota semanal: a linha `CANAL` do `--brief` termina com ele, e ela se
+lê antes do `Agent(worker)` (ou do comando do claude-api) e antes do `$PL tarefa nova`. Vale para todo caminho, também
+para a tarefa aberta com `$PL tarefa nova --fila`, que já nasce começada e não passa pelo `fila started`: nela a linha
+`CANAL` é a única conferência antes de abrir. Pedido que não passou pelo `--brief`: `(cd $S/scripts && python3 -m
+watch_core.pace)` mostra o ritmo de agora (a conta só, sem as opções deste agente: quem responde por ele é o `ESPERE`).
+
+Com `acima do ritmo: ... nao abrir worker novo nem comecar tarefa nova`, não abrir o worker de dev de trabalho novo nem
+criar a tarefa dele; a tarefa da fila segue na fila, e a hora de tentar de novo está na linha (`volta por volta de
+HH:MM`). A linha vale para o agente inteiro e não olha a tarefa; mesmo acima do ritmo seguem, e podem ser abertos: worker
+de dev de tarefa que já teve worker aqui, retrabalho (ajuste pedido), tarefa em coluna de revisão, QA ou release, e
+worker de revisão, de QA e integrador (comportamento `task-queue`, "Acima do ritmo da cota").
+
+O `worker-start --role dev` também responde `ESPERE: acima do ritmo: ...` (exit 6), mas ele roda depois do worker
+aberto: é a segunda trava, não a conferência. Se o `ESPERE` chegar com o worker já aberto (o ritmo foi passado entre o
+`--brief` e a abertura, ou a linha não foi lida): parar esse worker na hora (TaskStop; pelo claude-api, encerrar o
+processo em background), sem registrar nada dele, e tentar de novo depois da hora dita. A tarefa fica como está (a de
+`tarefa nova --fila` segue começada, sem worker): não é espera de pessoa, então não marcar `fila blocked` nem abrir
+pedido. Não repetir o `worker-start` com outro papel nem seguir com o worker sem registro.
+
 Logo depois do `Agent(worker)` (ou do comando do claude-api, linha `CANAL`), registrar o início no Planou: `$PL fila worker-start <PID> --role dev --label '<o que
 ele faz, uma linha>'` (sem tarefa do Planou: abrir antes com `$PL tarefa nova --title '...'`, que devolve o PID, e
 `$PL worker start --task <PID> --role dev|other --label '...'`, com o PID na descrição do `Agent`; só o que não é

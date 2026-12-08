@@ -89,7 +89,7 @@ ENTRY_ALIASES = {'tipo': 'type', 'nome': 'name'}
 KNOWN = {'schema', 'live', 'language', 'tz_hours', 'business_hours', 'interval_s', 'session', 'workspace', 'code',
          'sources', 'hooks', 'behaviors', 'behavior_config', 'tools', 'autonomy', 'repos', 'planou', 'runtime',
          'max_reminders', 'agent', 'retry_s', 'videos_dir', 'archive_dir', 'idioma_pagina', 'meetings_keywords',
-         'meetings_include', 'wake', 'suggestions_target', 'repo_discovery', 'source_budget_s', 'vpn'}
+         'meetings_include', 'wake', 'suggestions_target', 'repo_discovery', 'source_budget_s', 'vpn', 'pace'}
 PAGE_LANGUAGES = ('pt', 'en')
 TOOL_KINDS = ('subagent', 'cli', 'skill', 'mcp', 'other')
 AUTONOMY_KEYS = ('can', 'ask_first', 'never')
@@ -710,6 +710,11 @@ def validate(c, behavior_file=None, adapter_exists=None):
     if rt is not None:
         if not isinstance(rt, dict) or rt.get('python', 'system') not in ('system', 'venv'):
             err.append('"runtime" precisa ser {"python": "system"|"venv", "requirements": ...}')
+    if c.get('pace') is not None:           # PLN1281: the weekly quota pace, per agent (absent = on, no permission)
+        from watch_core import pace as _pace
+        err += _pace.problems(c['pace'])
+        if isinstance(c['pace'], dict) and c['pace'].get('may_exceed') is True and c['pace'].get('enabled') is False:
+            warn.append('"pace.may_exceed": true so vale com "pace.enabled": true (com o ritmo desligado nada segura)')
     rd = c.get('repo_discovery')
     if rd is not None:
         if not isinstance(rd, dict) or set(rd) - {'allowed_owners'} or not _strs(rd.get('allowed_owners', [])):

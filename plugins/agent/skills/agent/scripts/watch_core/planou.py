@@ -295,6 +295,7 @@ from . import config
 from . import deadlines as _deadlines
 from . import delivery_changes
 from . import fileio
+from . import pace
 from . import procgroup
 
 VERSION = '0.26.0'
@@ -1524,6 +1525,8 @@ def heartbeat(phase, next_tick=None, broken_sources=(), session_id=None, now=Non
     if docs: body['docs'] = docs[1]           # absent = the server keeps the manifest
     tick = tick_interval()
     if tick: body['tick_interval'] = tick     # absent = the server keeps it; an older Planou ignores it (PLN0989)
+    held = _pace_report(now)
+    if held: body['pace'] = held              # absent = the server keeps it; an older Planou ignores it (PLN1281)
     try:
         try:
             _, res = _call('POST', '/agent/heartbeat', body)
@@ -1561,7 +1564,7 @@ def heartbeat(phase, next_tick=None, broken_sources=(), session_id=None, now=Non
     if links: _save('links_sent.json', {'sig': links[0], 'at': now.isoformat()})
     if docs: _docs_taken(docs[0], now)
     if 'roles' in body: _role_limit_from(res)
-    told = pause_from_heartbeat(res, phase, now) + confidentiality_from(res, phase, now)
+    told = pause_from_heartbeat(res, phase, now) + confidentiality_from(res, phase, now) + pace_from(res, phase, now)
     lessons_erased_from(res)
     return reaped + told + (flush_attachments(now) if phase == 'tick' else [])
 
@@ -2798,6 +2801,149 @@ def _pause_gate(ref):
             + (' nem retome a que travou pela pausa' if held else '') + '; ela segue na fila e volta quando vier == DESPAUSADO.')
 
 
+# ---------------------------------------------------------------- weekly quota pace (PLN1281)
+# The pace of the subscription's week (watch_core/pace.py): while the week is used above the share of it that passed,
+# an agent with the gate on ("pace": {"enabled": true}, the default) and without the permission to exceed
+# ("may_exceed": false, the default) starts no new work. The two options are the agent's own: the "pace" block of its
+# config, or the employee's sheet in Planou, which wins: every heartbeat answer carries them ("pace") and they are kept
+# in cache/planou/pace.json (the config file is never rewritten; a block that differs gets one AVISO on a tick).
+# New work is `fila started` of a task that had not started and a new dev worker (`fila worker-start`, `worker start`
+# with --role dev): both answer `ESPERE: acima do ritmo: ...` with exit PACE_EXIT. What is not new goes on: a task
+# that already had a `started` accepted here (cache/planou/began.json, by task_id and pid, whatever the local queue
+# says now: a task that comes back from `fila blocked`, a wait or the cost pause, is not new, and neither is one born
+# started by `tarefa nova --fila` before the runner noted it), a rework (ajuste pedido), a task in a review, QA or release column, a review, integrator or other
+# worker, and a dev worker of a task that already had one. The heartbeat tells Planou when the agent is holding
+# ("pace": {"holding", "until", "used_pct", "pace_pct"}), for the employee's sheet.
+PACE_EXIT = 6
+BEGAN, BEGAN_DAYS = 'began.json', 60     # {TASK_ID or PID: when its first `started` was accepted here}, kept 60 days
+HAD_WORKER = 'worker:'                   # same file, {worker:REF: when its first worker was registered here}: workers.json
+                                         # forgets a closed worker in 7 days, and a task stopped longer is still not new
+
+
+def pace_options():
+    """The pace options in force for this agent: Planou's when it answered them, else the config's, else the defaults."""
+    return pace.in_force(_S['root'], _agent_config().get('pace'))
+
+
+def _pace_words(o):
+    return f'enabled {str(o["enabled"]).lower()}, may_exceed {str(o["may_exceed"]).lower()}'
+
+
+def pace_from(res, phase, now=None):
+    """Takes the pace options of a heartbeat answer, in force right away. A "pace" block in the config that says
+    otherwise gets one AVISO per pair of values, on a `tick` only (the other phases may drop their lines)."""
+    got = res.get('pace') if isinstance(res, dict) else None
+    if not (isinstance(got, dict) and all(isinstance(got.get(k), bool) for k in pace.KEYS)): return []
+    server = pace.settings(got)
+    block = _agent_config().get('pace')
+    local = pace.settings(block) if isinstance(block, dict) else None
+    line = None
+    with _locked(pace.STATE):
+        seen = _load(pace.STATE, {})
+        if not isinstance(seen, dict): seen = {}
+        pair = f'{_pace_words(local)}>{_pace_words(server)}' if local is not None and local != server else None
+        warned = seen.get('warned') if pair else None
+        if pair and pair != warned and phase == 'tick':
+            warned = pair
+            line = (f'AVISO (planou): ritmo da cota diverge: config "pace" diz {_pace_words(local)}; a ficha do Planou diz '
+                    f'{_pace_words(server)}. Vale a ficha do Planou: mude la (ficha do funcionario) ou tire o bloco do config.')
+        state = {'server': server, 'warned': warned}
+        if state != seen: _save(pace.STATE, state)
+    if not line: return []
+    _log('warnings.log', line, now or datetime.now(timezone.utc))
+    return [line]
+
+
+def _pace_report(now):
+    """The heartbeat's "pace": whether this agent is holding new work now; None without a reading of the quota."""
+    try: return pace.report(pace_options(), now=now.timestamp())
+    except Exception: return None
+
+
+def _pace_delivered(tid, entry, now=None):
+    """True when the queue task is work on a delivery already made: a rework (ajuste pedido), or a task that sits in a
+    review, QA or release column."""
+    if _change_of(tid, entry)[1]: return True
+    ps = entry.get('project_state')
+    column = one_line(ps.get('name') if isinstance(ps, dict) else ps, 60) or None
+    if not column: return False
+    try:
+        st = _column_state(entry.get('project'), column, now)
+    except PlanouError:
+        st = None
+    return (BEHAVIOR_OF_ROLE.get(role_name((st or {}).get('owner_role'))) or column_role(column)) in BEHAVIOR_OF_ROLE.values()
+
+
+def _pace_entry(ref):
+    try:
+        tid, entry = _queue_entry(ref)
+    except PlanouError:
+        return None, None
+    return tid, entry
+
+
+def _pace_had_worker(ref):
+    """True when a worker was already registered here for the task (the new one goes on with work in progress)."""
+    r = _norm_ref(ref)
+    if any(r in {_norm_ref(t) for t in v.get('tasks') or []} for v in _workers()['workers'].values() if isinstance(v, dict)):
+        return True
+    seen = _load(BEGAN, {})
+    return isinstance(seen, dict) and _norm_ref(HAD_WORKER + r) in seen
+
+
+def _pace_began_mark(refs, stamp):
+    """An accepted `started`: the task began here (kept under its task_id and its pid; the first time stays)."""
+    keys = {_norm_ref(r) for r in refs} - {''}
+    with _locked(BEGAN):
+        seen = _load(BEGAN, {})
+        if not isinstance(seen, dict): seen = {}
+        if keys <= set(seen): return
+        cut = (datetime.now(timezone.utc) - timedelta(days=BEGAN_DAYS)).isoformat()
+        seen = {k: v for k, v in seen.items() if isinstance(v, str) and v >= cut}
+        for k in keys: seen.setdefault(k, stamp)
+        _save(BEGAN, seen)
+
+
+def _pace_began(ref, tid, entry):
+    """True when a `started` of this task was already accepted here."""
+    seen = _load(BEGAN, {})
+    if not isinstance(seen, dict): return False
+    return any(_norm_ref(r) in seen for r in (ref, tid, (entry or {}).get('pid'), (entry or {}).get('task_id')) if r)
+
+
+def _pace_line(v):
+    return (f'ESPERE: {v["line"]}. Nao comece tarefa nova nem abra worker novo ate la; o que ja esta em andamento, '
+            'retrabalho, revisao, QA e integrador de entrega feita seguem.')
+
+
+def pace_gate_started(ref, now=None):
+    """None when `fila started` may go, else the ESPERE line (above the pace, gate on, no permission, new task). Not
+    new: a task that already had a `started` here (in progress now, or coming back from `fila blocked`: a wait, the
+    cost pause), or work on a delivery already made (_pace_delivered)."""
+    v = pace.verdict(pace_options())
+    if v['open']: return None
+    tid, entry = _pace_entry(ref)
+    if _pace_began(ref, tid, entry): return None
+    if entry and (entry.get('state') == 'started' or _pace_delivered(tid, entry, now)): return None
+    return _pace_line(v)
+
+
+def pace_gate_worker(tasks, role, now=None):
+    """None when the worker may be opened, else the ESPERE line: only a dev worker is new work, and not when one of
+    its tasks already had a worker here or is work on a delivery already made (_pace_delivered). A task only marked
+    started (`tarefa nova --fila`, or a `fila started` from before the pace was crossed) is still a new worker."""
+    if WORKER_ROLES.get(str(role or '').strip().lower()) != 'dev': return None
+    v = pace.verdict(pace_options())
+    if v['open']: return None
+    for t in tasks or []:
+        t = str(t or '').strip()
+        if not t: continue
+        if _pace_had_worker(t): return None
+        tid, entry = _pace_entry(t)
+        if entry and _pace_delivered(tid, entry, now): return None
+    return _pace_line(v)
+
+
 @_holding('pause.json')
 def pause_hold(tid, pid, title=None):
     """`fila blocked` while paused: the task is held by the pause and comes back with `fila started` on the resume."""
@@ -3384,6 +3530,7 @@ def progress(state, ref=None, pr_url=None, note=None, now=None, estimate_h=None,
             for k, v in (('estimate_h', estimate_h), ('remaining_h', remaining_h)):
                 if v is not None: q['tasks'][tid][k] = v
         _save('queue.json', q)
+    if sent == 'started': _pace_began_mark((tid, key, pid), stamp)      # PLN1281: from now on the task is not new work
     if minimum and sent in ('done', 'handoff'):
         back = res.get('state') == 'handoff' and (_handed_to_me(entry, res, now) or bool(
             waiting_for_role(entry, res, now) and mine(_state_of(entry, res.get('project_state'), now))))
@@ -3731,6 +3878,7 @@ def worker_start(tasks, role, label, now=None):
         w = _workers()
         w['workers'][key] = v
         _workers_save(w, now)
+    if refs: _pace_began_mark([HAD_WORKER + x for x in refs], now.isoformat())   # PLN1281: outlives the 7 days above
     return key, warning
 
 
@@ -5690,6 +5838,10 @@ def _fila(a, ap):
         if wait:
             print(wait)
             return PAUSED_EXIT
+        wait = pace_gate_started(ref)
+        if wait:
+            print(wait)
+            return PACE_EXIT
     note = _text_arg(a.note) if a.note else None
     if sub == 'blocked' and not note and paused(): note = PAUSE_NOTE
     tid = entry = None
@@ -5795,6 +5947,10 @@ def _changes_line(sent):
 
 
 def _worker_start_cli(tasks, a):
+    wait = pace_gate_worker(tasks, a.role)
+    if wait:
+        print(wait)
+        return PACE_EXIT
     try:
         key, warning = worker_start(tasks, a.role, a.label)
     except PlanouError as e:

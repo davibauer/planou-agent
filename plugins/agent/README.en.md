@@ -137,6 +137,39 @@ person owns (`status` command and `connected` regex) and asks the person to turn
 when the server asks for one (`otp`: `never`, `always`, `on_challenge`): exit 10, the session asks the person on Planou
 and runs `up --otp-stdin`; one attempt per call. `down` runs only when called. Details in README.md.
 
+## Weekly quota pace (`pace`)
+
+So that the subscription's weekly quota does not run out in the first days, each agent compares what was already used
+with the pace (PLN1281): the share of the 7-day window that has passed, in percent (the window starts at `resets_at`
+minus 7 days; the pace grows every hour). The reading is the statusline's, the same one the `CANAL` line uses
+(`~/.cache/claude-rate-limits/<account>.latest.json`, `seven_day`). A reading older than 2 h counts with 2 more points;
+with no reading, or with the window already turned, nothing is held.
+
+The key is `pace` in the instance's `config.json`: `{"enabled": true|false, "may_exceed": true|false}`, recognized by
+`--validate`. Without the key, `enabled` is true and `may_exceed` is false. Above the pace, an agent with
+`enabled: true` and `may_exceed: false` starts no new work:
+
+- held: `fila started` of a task that has not started yet and a new dev worker (`fila worker-start` and `worker start`
+  with `--role dev`) answer `ESPERE: acima do ritmo: X% usado, ritmo Y%, volta por volta de HH:MM` and exit with 6,
+  without calling Planou;
+- goes on: a task that already had a `fila started` on this agent (in progress, or coming back from a `fila blocked`),
+  a rework (an adjustment asked for), a task in a review, QA or release column, a review, QA (`other`) or integrator
+  worker, and a dev worker of a task that already had a worker;
+- the `CANAL` line of `--brief` ends with the pace: `ritmo 12%` under it, or `acima do ritmo: ...` and what this agent
+  does (holds, may exceed, or pace off). That is where the session checks the pace before opening a dev worker:
+  `worker-start` only runs after the worker is open, and an `ESPERE` from it means stopping the worker just opened.
+
+The two options belong to each agent. `may_exceed: true` lets that agent go past the pace (the cost cap, load and
+memory limits still apply); `enabled: false` turns the rule off for it. On Planou they are on the employee's sheet
+("Respeitar o ritmo da cota" and "Pode passar do ritmo") and come down in every heartbeat answer (`pace`): what Planou
+says wins over the config block and is kept in `cache/planou/pace.json`, the `config.json` is never rewritten, and a
+block that differs from the sheet gets one AVISO, once, on the tick. A Planou that does not send `pace` yet leaves the
+config in force. The heartbeat also tells Planou when the agent is holding (`pace`: `holding`, `until`, `used_pct`,
+`pace_pct`), for the sheet to show.
+
+The calculation lives in one place, `scripts/watch_core/pace.py` (from `skills/agent/scripts`,
+`python3 -m watch_core.pace` shows the pace right now, with the default options). Details in README.md.
+
 ## Credential vault (`cofre`)
 
 Planou's vault (Team › Credentials, Planou PLN1236) keeps passwords and tokens encrypted in the person's browser; each

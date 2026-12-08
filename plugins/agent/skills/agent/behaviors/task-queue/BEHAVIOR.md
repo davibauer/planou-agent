@@ -60,6 +60,23 @@ clicar Despausar. Enquanto durar:
 `== DESPAUSADO (...)`: pode pegar trabalho de novo. Cada `RETOMAR <PID>` travou pela pausa: `$PL fila started <PID>` e
 o worker de volta na mesma branch. Sessão nova com a pausa em vigor: o tick pesado traz o `== PAUSADO` de novo.
 
+## Acima do ritmo da cota: `ESPERE: acima do ritmo: ...`
+
+A cota semanal da assinatura se gasta por igual quando o usado não passa da parte da semana que já correu (o ritmo, que
+sobe a cada hora). Acima do ritmo, com a opção ligada e sem a permissão de passar (as duas são deste funcionário: a
+ficha dele no Planou, ou o bloco `pace` do config), nada novo começa:
+- `$PL fila started <PID>` de tarefa que ainda não começou e worker de dev novo (`fila worker-start`, `worker start`
+  com `--role dev`) respondem `ESPERE: acima do ritmo: X% usado, ritmo Y%, volta por volta de HH:MM` (exit 6): não
+  começar nem abrir o worker; a tarefa segue na fila. Tentar de novo depois da hora dita, numa acordada seguinte;
+- o `worker-start` roda depois do worker aberto: antes de abrir worker de dev, ler o ritmo na linha `CANAL` do
+  `--brief`; se o `ESPERE` chegar com o worker já aberto, parar esse worker (comportamento `delegate-to-worker`, "Ao
+  delegar");
+- seguem normalmente: tarefa que já teve `fila started` aqui (em andamento, ou voltando de um `fila blocked`: espera de
+  resposta, pausa do teto de custo), retrabalho (ajuste pedido), tarefa em coluna de revisão, QA ou release,
+  worker de revisão, de QA e integrador, worker de dev de tarefa que já teve worker, resposta ao usuário e o runner;
+- não é erro nem pede o usuário: dizer em uma linha que está acima do ritmo e até quando, e seguir com o que já roda.
+  Só a pessoa muda as opções (ficha do funcionário); não contornar com outro comando.
+
 ## Tarefa liberada: `-- FILA LIBERADA <PID>` ou `-- FILA <PID>: ... -> tarefa da fila`
 
 1. `$PL fila ver`: descrição, origem, data, prazo (`deadline`) e a `autonomy` da tarefa. Ler antes de começar.

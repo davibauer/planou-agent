@@ -519,9 +519,38 @@ da instância:
 | `planou` | `project`, `confidentiality`, `drafts_in_planou`, `publish`, `task_queue`, `conversation`, `links` (regras de link extras para o Planou, `[{pattern, url, label}]`), `agent` (o nome do agente no Planou quando é diferente do nome da instância, como numa instância renomeada antes do Planou: vale no sync, nas chaves das tarefas e dos pedidos e no whoami; padrão, o nome da instância; renomear o agente no Planou e tirar `agent` do config é um passo só, senão o sync sai com um nome que o Planou não reconhece pela chave e as chaves antigas deixam de casar) |
 | `runtime` | `python` (`system` ou `venv`), `requirements` |
 | `vpn` | a VPN da empresa da instância (`scripts/vpn.py`, seção VPN da empresa): `kind` (`openconnect` ou `manual`), servidor, nomes das credenciais no cofre, `otp`, comando de estado; só no computador |
+| `pace` | ritmo da cota semanal da assinatura, por agente: `{"enabled": true\|false, "may_exceed": true\|false}`. Sem a chave: `enabled` true e `may_exceed` false. Ver "Ritmo da cota semanal" abaixo |
 
 As chaves em português do work-watch (`fontes`, `ganchos`, `intervalo_s`, `fuso_horas`, `comercial`, `sigla`) valem
 como apelido.
+
+### Ritmo da cota semanal (`pace`)
+
+Para a cota semanal da assinatura não acabar nos primeiros dias, cada agente compara o que já foi usado com o ritmo: a
+parte da janela de 7 dias que já passou, em porcento (a janela começa em `resets_at` menos 7 dias; o ritmo sobe a cada
+hora). A leitura é a da statusline, a mesma da linha `CANAL` (`~/.cache/claude-rate-limits/<conta>.latest.json`,
+`seven_day`). Leitura com mais de 2 h conta com 2 pontos a mais; sem leitura, ou com a janela já virada, nada é segurado.
+
+Acima do ritmo, o agente com `enabled: true` e `may_exceed: false` não começa trabalho novo:
+
+- `fila started` de tarefa que ainda não começou e worker de dev novo (`fila worker-start` e `worker start` com
+  `--role dev`) respondem `ESPERE: acima do ritmo: X% usado, ritmo Y%, volta por volta de HH:MM` e saem com 6, sem
+  chamar o Planou;
+- seguem: tarefa que já teve `fila started` neste agente (em andamento, ou voltando de um `fila blocked`), retrabalho (ajuste pedido), tarefa em coluna de revisão, QA ou release, worker de revisão,
+  de QA (`other`) e integrador, e worker de dev de tarefa que já teve worker;
+- a linha `CANAL` do `--brief` termina com o ritmo: `ritmo 12%` abaixo dele, ou `acima do ritmo: ...` e o que este
+  agente faz (segura, pode passar, ou ritmo desligado). É nela que a sessão confere o ritmo antes de abrir um worker de
+  dev: o `worker-start` só roda depois do worker aberto, e um `ESPERE` dele manda parar o worker recém-aberto.
+
+As duas opções são de cada agente. `may_exceed: true` deixa aquele agente passar do ritmo (teto de custo, carga e
+memória continuam valendo); `enabled: false` desliga a regra para ele. No Planou elas ficam na ficha do funcionário
+("Respeitar o ritmo da cota" e "Pode passar do ritmo") e descem na resposta de cada heartbeat (`pace`): o que o Planou
+diz vale sobre o bloco do config, fica em `cache/planou/pace.json` e o `config.json` nunca é reescrito; um bloco
+diferente da ficha ganha um AVISO, uma vez, no tick. Um Planou que ainda não manda `pace` deixa valer o config. O
+heartbeat também conta ao Planou quando o agente está segurando (`pace`: `holding`, `until`, `used_pct`, `pace_pct`),
+para a ficha mostrar.
+
+O cálculo é um só, em `scripts/watch_core/pace.py` (de `skills/agent/scripts`, `python3 -m watch_core.pace` mostra o ritmo de agora, com as opções padrão).
 
 ## Skills (comportamentos)
 

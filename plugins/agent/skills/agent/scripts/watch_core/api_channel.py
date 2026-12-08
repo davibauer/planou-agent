@@ -17,6 +17,9 @@ read the statusline before delegating: `agent.py <instance> --brief` prints its 
   ~/.config/agent/api-quota-history.jsonl (one row per new captured_at, rows of more than 8 days dropped), from every
   --brief and every live heavy tick; "acima de 90% desde <dia HH:MM>" is the first row of the window at 90% or more.
 
+- The pace (PLN1281): the same reading against the share of the week that passed is watch_core/pace.py; the CANAL
+  line ends with it ("ritmo 12%", or "acima do ritmo: ..." and what this agent does about it).
+
 Everything takes `home` and `now` so tests never read the real ~/.cache or ~/.config.
 """
 import fcntl, json, os, re, subprocess, time
@@ -146,9 +149,25 @@ def _pct(p):
     return f'{p:g}%'
 
 
-def decide(home=None, now=None, key=None, run=subprocess.run):
+def decide(home=None, now=None, key=None, run=subprocess.run, pace=None):
     """The one decision: {'channel': 'agent'|'claude-api', 'why': text, 'pct', 'all_in'}. Records the reading in the
-    history on the way (the --brief is one of the two writers)."""
+    history on the way (the --brief is one of the two writers). `pace` (PLN1281) is the instance's "pace" options in
+    force: the line then ends with the pace of now (with_pace); None leaves the pace out."""
+    d = _decide(home, now, key, run)
+    return d if pace is None else with_pace(d, pace, home, now, key)
+
+
+def with_pace(d, opts, home=None, now=None, key=None):
+    """PLN1281: the decision `d` with the pace of now (watch_core.pace.brief) at the end of its reason, inside the same
+    CANAL line. Apart from decide() so a caller that swaps decide keeps working. Nothing without a reading."""
+    if d.get('pct') is None: return d
+    from . import pace as _pace
+    try: said = _pace.brief(opts, home, now, key)
+    except Exception: said = ''
+    return {**d, 'why': f'{d["why"]}; {said}'} if said else d
+
+
+def _decide(home=None, now=None, key=None, run=subprocess.run):
     now = time.time() if now is None else now
     r = read(home, key, now)
     if r is None:
