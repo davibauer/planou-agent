@@ -20,7 +20,14 @@ A pasta e' compartilhada por todos os clientes. Duas regras de dono:
 
 Video AINDA SENDO GRAVADO ou MOVIDO nunca e' aberto, transcrito nem arquivado (PLN0245): "estavel" = tamanho e mtime
 iguais aos do tick anterior E mtime com mais de ESTAVEL_S (60 s; ATA_ESTAVEL_S ou recordings.stable_s), sem .part/.tmp
-ao lado. Tudo o que o tick le nas pastas de video e de arquivo (que costumam morar num drive do Windows, /mnt/<letra>)
+ao lado. Sao sempre duas leituras iguais, separadas por pelo menos ESTAVEL_S (PLN1298): a primeira vez que a gravacao
+aparece, uma consulta sem leitura anterior, um registro guardado sem a hora da leitura e um registro sem a chave
+'estavel' nunca contam como estavel. Arquivar apaga a origem e pede mais: o mesmo par parado ha pelo menos ARQUIVAR_S
+(10 min; ATA_ARQUIVAR_S ou recordings.archive_s), porque gravacao pausada, ou drive que devolve tamanho e data
+atrasados, parece estavel em 60 s. A configuracao so' AUMENTA a espera do arquivamento: o piso sao os 10 min
+(ARQUIVAR_MIN_S), seja qual for o ESTAVEL_S. Valor que nao e' um tempo valido (zero, negativo, nan, inf, texto, bool,
+lista) cai no padrao, 60 s e 10 min, e nunca derruba a importacao do modulo (_segundos).
+Tudo o que o tick le nas pastas de video e de arquivo (que costumam morar num drive do Windows, /mnt/<letra>)
 passa por watch_core.slowfs, com prazo e num processo filho: a pasta sai de uma leitura so' de metadados (lstat, sem
 abrir video, e so' dos nomes datados dentro da janela: gravacao e pasta ata_ antigas nao custam stat, PLN0412), a ata.md de uma leitura curta, e o ffprobe roda uma vez por video estavel (a duracao fica no
 estado). Prazo estourado vira slowfs.Stuck -> "FONTE QUEBRADA (gravacoes): drive X sem resposta (...)", sem travar o
@@ -30,7 +37,7 @@ escrita pelo modelo na sessao; este modulo so le a tabela de acoes dela (acoes d
 Primeira rodada de um agent (sem s['gravacoes']): planta a base em silencio — nao reporta NAO GRAVADA de reunioes
 antigas nem cobra acoes de atas antigas; transcricao pendente e ata pendente seguem normalmente.
 """
-import os, re, sys, json, argparse, subprocess
+import os, re, sys, json, math, argparse, subprocess
 
 from . import config, fileio, slowfs
 from .agents import canonical_agent
@@ -73,7 +80,29 @@ SOBREPOSICAO_MIN = timedelta(minutes=5)  # o video tem que cobrir ao menos isto 
 ANTES_MAX = timedelta(minutes=20)     # REC apertado ate 20 min antes do inicio do evento ainda e' a reuniao
 NAO_GRAVADA_APOS = timedelta(minutes=30)   # evento terminado ha mais que isso sem video = "nao gravada"
 MIN_DUR = 60                          # segundos; menos que isso nao e' reuniao (teste de OBS)
-ESTAVEL_S = float(os.environ.get('ATA_ESTAVEL_S') or config.get('recordings.stable_s') or 60)   # mtime mais novo = ainda gravando/movendo
+ARQUIVAR_MIN_S = 600.0                # piso fixo do arquivamento: a configuracao so' aumenta a espera, nunca baixa
+
+
+def _segundos(env, chave, padrao, piso=0.0):
+    """Um tempo em segundos da variavel de ambiente `env` (quando preenchida) ou da chave `chave` do config: so' vale
+    numero finito MAIOR que `piso`. Qualquer outra coisa (zero, negativo, abaixo do piso, nan, inf, texto que nao e'
+    numero, bool, lista) devolve `padrao`: valor invalido nunca encurta uma espera nem derruba a importacao."""
+    v = os.environ.get(env)
+    if v is None or not v.strip(): v = config.get(chave)
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)): return float(padrao)
+    try: v = float(v)
+    except (ValueError, OverflowError): return float(padrao)
+    return v if math.isfinite(v) and v > piso else float(padrao)
+
+
+def _esperas():
+    """(ESTAVEL_S, ARQUIVAR_S) da configuracao: 60 s por padrao para o primeiro; para o segundo, 600 s, que tambem e'
+    o piso (ARQUIVAR_MIN_S), sem depender do ESTAVEL_S."""
+    return (_segundos('ATA_ESTAVEL_S', 'recordings.stable_s', 60),
+            _segundos('ATA_ARQUIVAR_S', 'recordings.archive_s', ARQUIVAR_MIN_S, ARQUIVAR_MIN_S))
+
+
+ESTAVEL_S, ARQUIVAR_S = _esperas()    # mtime mais novo que ESTAVEL_S = ainda gravando/movendo; arquivar apaga a origem: o mesmo par parado por mais tempo
 FFPROBE = os.environ.get('ATA_FFPROBE') or 'ffprobe'
 EM_USO = ('.part', '.tmp', '.crdownload', '.partial')      # no nome ou ao lado: copia/gravacao em andamento
 ALIASES = tuple(a.lower() for a in config.get('recordings.user_aliases') or ())   # fallback; user_aliases do config do meeting-minutes vale antes
@@ -123,17 +152,32 @@ def _em_uso(f, nomes):
     return any(x in f for x in EM_USO) or any(f + x in nomes for x in EM_USO)
 
 
-def _mesmo(antes, tam, mtime):
-    return isinstance(antes, (list, tuple)) and len(antes) == 2 and antes[0] == tam and antes[1] == int(mtime)
+def _leitura(antes, tam, mtime, agora):
+    """(estavel, visto) de uma gravacao contra a leitura anterior dela (PLN1298). antes = [tam, mtime, visto], com
+    visto = quando este par (tam, mtime) foi lido pela primeira vez. Estavel so' com o mesmo par lido ha pelo menos
+    ESTAVEL_S: dois ticks colados (o do runner e um manual) nao viram duas leituras. Sem leitura anterior, com outro
+    par ou com um registro sem a hora ([tam, mtime], de antes da PLN1298 ou regravado por uma volta de versao: nada
+    prova o intervalo), esta e' a primeira leitura e a contagem comeca agora."""
+    if not (isinstance(antes, (list, tuple)) and len(antes) == 3 and antes[0] == tam and antes[1] == int(mtime)):
+        return False, int(agora)
+    visto = antes[2]
+    if isinstance(visto, bool) or not isinstance(visto, (int, float)) or visto > agora: return False, int(agora)
+    return agora - visto >= ESTAVEL_S, visto
 
 
 def videos(desde, antes=None, duracoes=None, agora=None):
-    """Gravacoes com inicio >= desde: [{stem, path, ini, tam, mtime, dur, estavel, workdir, transcrito, ata, ...}].
+    """Gravacoes com inicio >= desde: [{stem, path, ini, tam, mtime, dur, estavel, arquivavel, parado, visto, workdir, transcrito, ata, ...}].
     So' metadados (slowfs.scan: lstat da pasta num processo filho com prazo); nenhum video e' aberto, a nao ser o ffprobe
     de um video estavel ainda sem pasta ata_ nem duracao em `duracoes` (o candidato a transcricao). Os outros (ja
     transcritos ou arquivados) ficam com a duracao estimada pelo mtime.
-    antes = {stem: [tam, mtime]} do tick anterior (None = sem leitura anterior: basta o mtime velho); estavel = mesmo
-    tamanho e mtime que antes, mtime com mais de ESTAVEL_S e nada .part/.tmp ao lado. Enquanto nao estavel:
+    antes = {stem: [tam, mtime, visto]} do tick anterior (sem a gravacao, ou com um registro sem a hora `visto` = sem
+    leitura anterior: nunca estavel, a contagem comeca nesta leitura; None = uma consulta, que tambem nunca e' estavel
+    e marca cada video com 'consulta');
+    estavel = mesmo tamanho e mtime que antes, lidos ha pelo menos ESTAVEL_S (_leitura), mtime com mais de ESTAVEL_S e
+    nada .part/.tmp ao lado: basta para abrir e transcrever. arquivavel = estavel com o mesmo par parado ha pelo menos
+    ARQUIVAR_S (nunca menos que ARQUIVAR_MIN_S, 10 min, seja qual for o ESTAVEL_S): so' assim arquiva_video move o video, porque o arquivamento apaga a
+    origem. parado = so' o mtime velho e nada em uso, numa leitura: serve para o rotulo de uma
+    consulta, nunca para abrir, transcrever ou arquivar. Enquanto nao estavel:
     mtime recente -> dur None ('gravando'); mtime velho -> dur estimada pelo mtime ('finalizando')."""
     duracoes = {} if duracoes is None else duracoes
     agora = (agora or datetime.now(timezone.utc)).timestamp()
@@ -148,7 +192,9 @@ def videos(desde, antes=None, duracoes=None, agora=None):
         tam, mtime = e['s'], e['m']
         arqs = set(snap[wd_nome].get('f') or ()) if wd_nome in snap else None
         recente = agora - mtime < ESTAVEL_S or _em_uso(f, lista)
-        estavel = not recente and (antes is None or _mesmo(antes.get(stem), tam, mtime))
+        igual, visto = _leitura((antes or {}).get(stem), tam, mtime, agora)
+        estavel = not recente and igual
+        arquivavel = estavel and agora - visto >= max(ARQUIVAR_S, ARQUIVAR_MIN_S)
         if recente: dur = None
         elif estavel and not arquivado and arqs is None:          # candidato a transcricao: o ffprobe confere o video, uma vez
             dur = duracoes.get(ts)
@@ -157,6 +203,8 @@ def videos(desde, antes=None, duracoes=None, agora=None):
                 if dur is not None: duracoes[ts] = dur
         else: dur = duracoes.get(ts) or max(0.0, mtime - ini.timestamp())   # ja transcrito ou arquivado: nao abre o video
         return {'stem': stem, 'ts': ts, 'path': path, 'ini': ini, 'tam': tam, 'mtime': mtime, 'dur': dur, 'estavel': estavel,
+                'arquivavel': arquivavel,
+                'parado': not recente, 'visto': visto, 'consulta': antes is None,
                 'workdir': f'{VIDEOS}/{wd_nome}', 'arquivos_wd': arqs, 'transcrito': bool(arqs and 'transcricao.md' in arqs),
                 'ata': bool(arqs and 'ata.md' in arqs), 'arquivado': arquivado}
 
@@ -259,10 +307,11 @@ def arquiva_video(v, titulo=None, arquivo_existe=True, em_andamento=()):
     """Depois da ata: renomeia com ' - <reuniao>' no fim (pedido de 21/09) e move o .mp4 de VIDEOS para ARQUIVO (o .mp4 e'
     pesado; a pasta ata_ fica, renomeada igual). So depois da ata porque voiceprint.py identify e pronuncia.py leem o
     video; video.txt no workdir aponta o novo caminho.
-    PLN0245: so' com o video estavel, e a copia (que le o video inteiro) roda num processo destacado (archive_job.py) que
+    PLN0245 e PLN1298: so' com o video estavel e parado ha pelo menos ARQUIVAR_S (v['arquivavel'], de videos(); registro
+    sem a chave nunca arquiva), e a copia (que le o video inteiro) roda num processo destacado (archive_job.py) que
     ninguem espera; o proximo tick ve o .mp4 ja no ARQUIVO. Devolve o destino quando lancou o job, senao None.
     em_andamento = nomes do ARQUIVO (um <destino>.part la e' outra copia em andamento)."""
-    if v['arquivado'] or not arquivo_existe or not v.get('estavel', True) or not (v['ata'] and pipeline_terminou(v)): return None
+    if v['arquivado'] or not arquivo_existe or v.get('estavel') is not True or v.get('arquivavel') is not True or not (v['ata'] and pipeline_terminou(v)): return None
     novo = v['stem'] if len(v['stem']) > TS_LEN or not nome_arquivo(titulo) else f'{v["ts"]} - {nome_arquivo(titulo)}'
     novo_wd = v['workdir'] if os.path.basename(v['workdir']) == f'ata_{novo}' else f'{VIDEOS}/ata_{novo}'
     dst = f'{ARQUIVO}/{novo}.mp4'
@@ -503,8 +552,11 @@ def gpu_ocupada():
 
 def situacao(eventos, vids, agora=None, tamanhos_antes=None):
     """Por evento (que ja comecou): {'ev', 'video', 'estado', 'acoes'}; estado em
-    nao_gravada | gravando | finalizando | aguardando_gpu | transcrevendo | ata_pendente | ata_pronta | sem_video_ainda."""
-    agora = agora or datetime.now(timezone.utc); tamanhos_antes = tamanhos_antes or {}
+    nao_gravada | gravando | finalizando | aguardando_gpu | transcrevendo | ata_pendente | ata_pronta | sem_video_ainda.
+    Video de uma consulta (v['consulta']: leitura unica que nao lanca nada, da CLI ou do tick com `desde`): o rotulo sai
+    do mtime velho (`parado`), porque nao ha leitura anterior para comparar. Fora dela, registro sem 'estavel' nunca e'
+    estavel (PLN1298). tamanhos_antes ficou sem uso (so' o tamanho igual nao prova nada) e segue na assinatura."""
+    agora = agora or datetime.now(timezone.utc)
     out = []
     for ev in eventos:
         ini = datetime.fromisoformat(ev['ini']); fim = datetime.fromisoformat(ev['fim'])
@@ -517,7 +569,7 @@ def situacao(eventos, vids, agora=None, tamanhos_antes=None):
         if v['ata']: est, ac = 'ata_pronta', acoes_da_ata(v['workdir'])
         elif v['transcrito']: est, ac = 'ata_pendente', []
         elif v['dur'] is None: est, ac = 'gravando', []
-        elif not (v['estavel'] if 'estavel' in v else tamanhos_antes.get(v['stem']) == v['tam']): est, ac = 'finalizando', []   # espera tamanho e mtime pararem
+        elif v.get('parado' if v.get('consulta') else 'estavel') is not True: est, ac = 'finalizando', []   # espera tamanho e mtime pararem
         elif v['dur'] < MIN_DUR: est, ac = 'nao_gravada', []
         elif (v['arquivos_wd'] is not None) if 'arquivos_wd' in v else os.path.exists(v['workdir']): est, ac = 'transcrevendo', []   # run.sh criou a pasta e ainda nao terminou
         else: est, ac = ('aguardando_gpu' if gpu_ocupada() else 'pronta_para_transcrever'), []
@@ -703,7 +755,7 @@ def tick(s, agent, eventos, enfileira, desde=None, dry=False, janela=GRAVACOES_J
         if est != antes and est != 'sem_video_ainda' and not silencio and x not in out: out.append(x)
         if not (dry or fixo): st['eventos'][chave] = {'estado': est, 'titulo': ev['titulo'], 'ini': ev['ini'], 'video': v['stem'] if v else None, 'visto': agora.isoformat()}
     if not (dry or fixo):
-        st['tamanhos'] = {v['stem']: [v['tam'], int(v['mtime'])] if 'mtime' in v else v['tam'] for v in vids}
+        st['tamanhos'] = {v['stem']: [v['tam'], int(v['mtime']), v.get('visto', int(agora.timestamp()))] if 'mtime' in v else v['tam'] for v in vids}
         st['duracoes'] = {v['ts']: duracoes[v['ts']] for v in vids if v['ts'] in duracoes}
         corte = (agora - timedelta(days=7)).isoformat()
         st['eventos'] = {k: e for k, e in st['eventos'].items() if e.get('visto', '') >= corte}

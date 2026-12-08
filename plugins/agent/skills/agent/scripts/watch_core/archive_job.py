@@ -12,11 +12,15 @@ and write video.txt in the ata_ folder. A failure goes to `err` (a local file th
 The source is only removed after it was read again, in this process, and matches the destination (PLN1297). `tam`, the
 size the tick noted, is never a reason to remove anything: it only stops the job when the source no longer has that
 size (the file is still growing). A destination that is already there counts only when it is byte for byte the source;
-a smaller one (a partial copy left behind) is copied again, a larger one is left alone. In every refusal the source
-stays where it is and the first line of `err` says why.
+a smaller one (a partial copy left behind) is copied again, a larger one is left alone. The new copy is compared with
+the source byte for byte, in blocks, before it takes the final name (PLN1298): a copy that came out different is
+dropped. In every refusal the source stays where it is and the first line of `err` says why.
 Standard library only.
 """
 import fcntl, filecmp, json, os, shutil, sys
+
+
+BLOCK = 1 << 20          # bytes read at a time when comparing: a recording never goes whole into memory
 
 
 class Kept(RuntimeError):
@@ -26,6 +30,15 @@ class Kept(RuntimeError):
 def _sig(path):
     st = os.stat(path)
     return st.st_size, st.st_mtime_ns
+
+
+def _same_bytes(a, b):
+    """True when both files have the same bytes, read BLOCK at a time."""
+    with open(a, 'rb') as fa, open(b, 'rb') as fb:
+        while True:
+            x, y = fa.read(BLOCK), fb.read(BLOCK)
+            if x != y: return False
+            if not x: return True
 
 
 def _remove_source(src, dst):
@@ -62,6 +75,14 @@ def _move(src, dst, tam):
         _drop(part)
         raise Kept(f'origem mantida: a gravação mudou durante a cópia ({antes[0]} bytes antes, {depois[0]} depois, '
                    f'{copiado} copiados); a cópia parcial foi descartada')
+    try:
+        igual, depois = _same_bytes(src, part), _sig(src)
+    except BaseException:
+        _drop(part); raise
+    if not igual or depois != antes:
+        _drop(part)
+        raise Kept('origem mantida: a gravação mudou durante a conferência da cópia; a cópia foi descartada' if depois != antes
+                   else 'origem mantida: a cópia não saiu igual à gravação na conferência byte a byte e foi descartada')
     os.replace(part, dst)
     _remove_source(src, dst)
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.153.1 (2026-12-08)
+- Gravações: uma gravação só é dada por pronta (para transcrever e para arquivar) depois de duas leituras iguais de tamanho e data, separadas por pelo menos um minuto. Antes, dois ticks seguidos em poucos segundos (o do runner e um manual) já contavam como duas leituras, e uma gravação ainda aberta podia ser tratada como terminada. A primeira vez que a gravação aparece, uma consulta avulsa e um registro guardado por uma versão anterior (sem a hora da leitura) nunca contam como pronta: a contagem começa ali.
+- Arquivamento: como arquivar apaga a gravação da pasta de origem, ele agora espera a gravação ficar parada (mesmo tamanho e mesma data) por pelo menos 10 minutos. A transcrição continua saindo depois de 1 minuto. Uma gravação pausada, ou um drive que devolve tamanho e data atrasados, não é mais arquivada só por parecer parada por 1 minuto. A configuração (`ATA_ARQUIVAR_S` ou `recordings.archive_s`) só aumenta essa espera: o mínimo são 10 minutos, e um valor menor, zero, negativo ou que não é número fica em 10 minutos.
+- Configuração: um valor inválido em `ATA_ESTAVEL_S` ou `recordings.stable_s` (zero, negativo, texto) volta para 1 minuto e não para mais a fonte de gravações.
+- Arquivamento: a cópia nova é comparada byte a byte com a gravação, em blocos, antes de ganhar o nome final no arquivo. Cópia diferente é descartada e a gravação original fica onde está, com o motivo no aviso de erro.
+
 ## 0.153.0 (2026-12-08)
 - Ritmo da cota semanal, por agente (PLN1281): acima do ritmo (a parte da semana que já passou), o agente não começa tarefa nova nem abre worker de dev novo. `fila started` de tarefa que ainda não começou e `fila worker-start` ou `worker start` com `--role dev` respondem `ESPERE: acima do ritmo: X% usado, ritmo Y%, volta por volta de HH:MM` (saída 6). Tarefa que já começou neste agente (também a que volta de uma espera ou da pausa do teto de custo), retrabalho, revisão, QA e integrador seguem.
 - Antes de abrir um worker de dev a sessão confere o ritmo na linha `CANAL` do `--brief`, também para a tarefa aberta com `tarefa nova --fila`; se o `ESPERE` do `worker-start` chegar com o worker já aberto, ela para esse worker e tenta depois da hora dita.

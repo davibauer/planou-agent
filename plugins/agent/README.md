@@ -118,7 +118,15 @@ fazem num `/mnt/<letra>` passa por `watch_core/slowfs.py`, num processo filho co
 prazo estourado vira `FONTE QUEBRADA (<fonte>): drive <X> sem resposta (lendo <arquivo>)`. Na `gravacoes`, as pastas de
 vídeo e de arquivo são lidas só por metadados; um vídeo só é aberto (`ffprobe`, uma vez), transcrito ou arquivado
 quando tamanho e data não mudaram desde o tick anterior e a data tem mais de 60 s (`ATA_ESTAVEL_S`), sem `.part` ou
-`.tmp` ao lado. A cópia para a pasta de arquivo roda num processo à parte (`watch_core/archive_job.py`), fora do tick.
+`.tmp` ao lado. São sempre duas leituras iguais com pelo menos esses 60 s entre elas (PLN1298): a primeira vez que a
+gravação aparece, dois ticks colados e um registro guardado sem a hora da leitura (de uma versão anterior) não bastam:
+a contagem começa ali. Arquivar apaga o original da pasta de vídeos e pede mais: o mesmo tamanho e a mesma data por pelo
+menos 10 min (`ATA_ARQUIVAR_S`, ou `recordings.archive_s` no config), porque uma gravação pausada, ou um drive que
+devolve tamanho e data atrasados, parece parada em 60 s. Essa chave só aumenta a espera do arquivamento: o mínimo são os
+10 min (600 s), e um valor menor, zero, negativo ou que não é número fica em 10 min, seja qual for o `ATA_ESTAVEL_S`. O
+`ATA_ESTAVEL_S` (ou `recordings.stable_s`) que não é um número maior que zero volta para 60 s. Parada há 2 min, a gravação é transcrita e fica onde está;
+parada há 10 min, com a ata pronta, vai para o arquivo. A cópia nova é comparada byte a byte com o original, em blocos, antes
+de ganhar o nome final. A cópia para a pasta de arquivo roda num processo à parte (`watch_core/archive_job.py`), fora do tick.
 O original só sai da pasta de vídeos depois de lido de novo nesse processo e de bater com a cópia do arquivo (PLN1297):
 o tamanho anotado pelo tick nunca decide apagar. Gravação que mudou de tamanho desde o registro ou durante a cópia fica
 onde está, e o tick avisa com `arquivar: origem mantida: ...`; cópia parcial que ficou no arquivo é refeita.
