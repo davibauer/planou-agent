@@ -79,9 +79,10 @@ pdir="$HOME/.claude/projects/$slug"
 today() { TZ=America/Sao_Paulo date +%F; }
 version() { sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PLUGIN_JSON" 2>/dev/null | head -n 1; }
 sid() { tr -d '[:space:]' < "$team/$m.session" 2>/dev/null; }
-hb() {   # heartbeat <phase>: short, silent, never changes the flow
+hb() {   # heartbeat <phase> [close_reason]: short, silent, never changes the flow
   local s; s=$(sid)
-  PYTHONPATH="$here" timeout 5 python3 -m watch_core.planou --agent "$m" heartbeat "$1" ${s:+--session-id "$s"} >/dev/null 2>&1 || true
+  PYTHONPATH="$here" timeout 5 python3 -m watch_core.planou --agent "$m" heartbeat "$1" ${s:+--session-id "$s"} \
+    ${2:+--close-reason "$2"} >/dev/null 2>&1 || true
 }
 fresh_reason() {   # the first line of a marker written in the last 2 minutes
   [ -f "$RESTART" ] && [ -n "$(find "$RESTART" -mmin -2 2>/dev/null)" ] && head -n 1 "$RESTART"
@@ -134,10 +135,10 @@ watch_session() {
 WATCHER=
 stop_watcher() { [ -n "$WATCHER" ] && { kill "$WATCHER" 2>/dev/null; wait "$WATCHER" 2>/dev/null; }; WATCHER=; }
 
-closing() {   # $1 = what to say first
+closing() {   # $1 = what to say first, $2 = exit code, $3 = close_reason (PLN1305; default: the window closed or Ctrl+C)
   trap '' HUP INT TERM
   stop_watcher
-  hb session_closed
+  hb session_closed "${3:-window_closed}"
   echo
   [ -n "${1:-}" ] && echo "$1"
   echo "== $m saiu do ar. O Planou mostra Fora do ar e avisa se houver tarefa na fila."
@@ -196,7 +197,7 @@ while :; do
   for t in "${crashes[@]}"; do [ $((now - t)) -lt 600 ] && recent+=("$t"); done
   crashes=("${recent[@]}" "$now")
   if [ "${#crashes[@]}" -ge 5 ]; then
-    closing ">> claude saiu com erro (codigo $rc): 5 quedas em 10 min, parei de religar. Veja a mensagem acima." 1
+    closing ">> claude saiu com erro (codigo $rc): 5 quedas em 10 min, parei de religar. Veja a mensagem acima." 1 crash
   fi
   delay=${BACKOFF[$streak]:-${BACKOFF[-1]}}
   streak=$((streak + 1))

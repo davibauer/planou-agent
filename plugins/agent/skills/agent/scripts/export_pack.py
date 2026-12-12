@@ -296,11 +296,12 @@ def runner_alive():
 
 def stop_runner():
     """runner.sh <inst> stop (it writes runner.stopped even with no runner up); the mark is written here when it could
-    not, as provisioner.mark_stopped does. A runner still alive afterwards is a Fail."""
+    not, as provisioner.mark_stopped does. A runner still alive afterwards is a Fail. RUNNER_STOP_NOTICE=0: no delayed
+    session_closed from here, since the other computer may bring the agent up within its grace (PLN1305)."""
     script = os.path.join(paths.SCRIPTS, 'runner.sh')
     try:
         p = subprocess.run(['bash', script, paths.NAME, 'stop'], stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, timeout=120)
+                           text=True, timeout=120, env=dict(os.environ, RUNNER_STOP_NOTICE='0'))
         msg = (p.stdout.strip().splitlines() or [''])[-1]
     except (OSError, subprocess.SubprocessError) as e:
         msg = e.__class__.__name__

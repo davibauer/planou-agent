@@ -130,12 +130,19 @@ rc=$?
 # timeout, silent, without changing the exit code; an agent without the "planou" block (or in test mode) sends nothing.
 # Closing the terminal directly (without leaving claude) does not pass here.
 WATCH_CORE="$here"   # the agent plugin's own watch_core, for every agent (shared/watch-core left the repository in E6)
+# close_reason (PLN1305): the provisioner's marker, else claude's exit code (0 = /exit; 1..128 = an error; a signal
+# says nothing of why: unknown)
 phase=session_closed
+reason=unknown
+[ "$rc" = 0 ] && reason=exited
+[ "$rc" -ge 1 ] 2>/dev/null && [ "$rc" -le 128 ] && reason=crash
 restart="$HOME/.config/team/$m.restart"     # written by the window loop (employee.sh) right before it closes claude
 if [ -f "$restart" ] && [ -n "$(find "$restart" -mmin -2 2>/dev/null)" ]; then
-  case "$(head -n 1 "$restart" 2>/dev/null)" in pausado*|removido*|saiu*) ;; *) phase=session_restart;; esac
+  case "$(head -n 1 "$restart" 2>/dev/null)" in pausado*) reason=paused;; removido*) reason=removed;; saiu*) reason=moved;;
+    *) phase=session_restart;; esac
 fi
-[ -d "$WATCH_CORE/watch_core" ] && PYTHONPATH="$WATCH_CORE" timeout 8 python3 -m watch_core.planou --agent "$m" heartbeat "$phase" --session-id "$sid" >/dev/null 2>&1
+[ -d "$WATCH_CORE/watch_core" ] && PYTHONPATH="$WATCH_CORE" timeout 8 python3 -m watch_core.planou --agent "$m" heartbeat "$phase" --session-id "$sid" \
+  --close-reason "$reason" >/dev/null 2>&1
 [ "${TEAM_IN_LOOP:-}" = 1 ] && exit "$rc"
 echo; echo ">> claude saiu (código $rc). (team $m new = começar conversa do zero)"
 leave "$rc"

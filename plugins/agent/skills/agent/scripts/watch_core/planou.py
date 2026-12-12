@@ -309,6 +309,16 @@ CLOSED_WINDOW = timedelta(days=2)          # closed older than this: sent only w
 # rotation, new version); Planou keeps the employee up and its workers open. A Planou that does not know the phase yet
 # (422) gets session_closed instead.
 PHASES = ('poll', 'tick', 'woke', 'working', 'turn_end', 'session_open', 'session_closed', 'session_restart')
+# Why a session closed (PLN1305), for Planou to tell a stop on purpose from a fall: today a session_closed with an empty
+# queue raises nothing. stopped: `runner.sh <inst> stop` and no start after it; paused / removed / moved: the
+# provisioner's marker (~/.config/team/<inst>.restart: "pausado", "removido", "saiu deste computador"); exited: claude
+# left with code 0 (/exit); window_closed: the employee's window closed, or Ctrl+C in its countdown; crash: claude left
+# with an error code (the window loop gives up after 5 in 10 min); unknown: the runner saw the session process vanish or
+# got a signal (a closed terminal, a shutdown and a kill look alike from here, so never "crash"). The two launchers read
+# an exit by signal apart: `team` alone calls it unknown, while the employee's window calls its 5th non-zero exit in
+# 10 min a crash whatever the code, signals included (5 falls in a row are a crash enough).
+CLOSE_REASONS = ('stopped', 'paused', 'removed', 'moved', 'exited', 'window_closed', 'crash', 'unknown')
+CLOSE_REASON_FIELD = 'close_reason'
 
 # Status labels produced by watch_core.tasks (data values of the task engine) -> Planou state and resolution.
 STATE_OF = {
@@ -1499,8 +1509,45 @@ def session_fields(session_id=None):
     return {k: info[k] for k in ('session_id', 'remote_control_url') if info.get(k)}
 
 
-def heartbeat(phase, next_tick=None, broken_sources=(), session_id=None, now=None):
+_CLOSE_REASON_OK = []
+
+
+def close_reason_accepted():
+    """True when the /v1 contract bundled here (planou_v1.openapi.json, synced from Planou) lists close_reason in the
+    heartbeat. Planou ignores an unknown field today, but the contract is closed: the field goes only once Planou
+    documents it, and the copy synced with it turns it on with no other change here (PLN1305)."""
+    if not _CLOSE_REASON_OK:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'planou_v1.openapi.json'), encoding='utf-8') as f:
+                doc = json.load(f)
+            sch = doc['paths']['/v1/agent/heartbeat']['post']['requestBody']['content']['application/json']['schema']
+            ref = sch.get('$ref', '')
+            if ref.startswith('#/components/schemas/'): sch = doc['components']['schemas'][ref.rsplit('/', 1)[1]]
+            _CLOSE_REASON_OK.append(CLOSE_REASON_FIELD in (sch.get('properties') or {}))
+        except (OSError, ValueError, KeyError, TypeError):
+            _CLOSE_REASON_OK.append(False)
+    return _CLOSE_REASON_OK[0]
+
+
+SESSION_CLOSED_FILE = 'session_closed.json'   # the last session_closed Planou took: {at, session_id, close_reason}
+CLOSED_ALREADY = 'ja fechada: o Planou ja recebeu session_closed depois do stop; nada enviado'
+
+
+def closed_since(epoch):
+    """True when a session_closed reached Planou at or after epoch (seconds): the launcher's exited, crash or paused
+    came after a stop, and the stop's delayed "stopped" must not replace it nor end the workers again (PLN1305)."""
+    try:
+        at = datetime.fromisoformat(_load(SESSION_CLOSED_FILE, {}).get('at') or '')
+        return at.timestamp() >= float(epoch)
+    except (TypeError, ValueError):
+        return False
+
+
+def heartbeat(phase, next_tick=None, broken_sources=(), session_id=None, now=None, close_reason=None,
+              unless_closed_since=None):
     if not active() or phase not in PHASES: return []
+    if phase == 'session_closed' and unless_closed_since is not None and closed_since(unless_closed_since):
+        return [CLOSED_ALREADY]
     now = now or datetime.now(timezone.utc)
     reaped = reap_workers(now) if phase == 'tick' else []
     body = {'phase': phase, 'broken_sources': list(broken_sources), 'host': socket.gethostname(), 'plugin_version': _S['plugin_version']}
@@ -1517,6 +1564,8 @@ def heartbeat(phase, next_tick=None, broken_sources=(), session_id=None, now=Non
     if ru is not None: body['roles_unavailable'] = ru     # why a column role is out (PLN0368); [] clears
     if next_tick: body['next_tick_at'] = next_tick.isoformat() if hasattr(next_tick, 'isoformat') else str(next_tick)
     body.update(session_fields(session_id))
+    if phase == 'session_closed' and close_reason in CLOSE_REASONS and close_reason_accepted():
+        body[CLOSE_REASON_FIELD] = close_reason
     due = _tools_due(now)
     if due: body['tools'] = due[1]            # absent = the server keeps the list (a `tick` also confirms it)
     links = _links_due(now)
@@ -1559,7 +1608,10 @@ def heartbeat(phase, next_tick=None, broken_sources=(), session_id=None, now=Non
     if moved: return reaped + [moved]
     _moved_cleared(now)
     _ok()
-    if phase == 'session_closed': _workers_session_closed(session_id or _session_now(), now)
+    if phase == 'session_closed':
+        _workers_session_closed(session_id or _session_now(), now)
+        _save(SESSION_CLOSED_FILE, {'at': now.isoformat(), 'session_id': body.get('session_id'),
+                                    'close_reason': close_reason if close_reason in CLOSE_REASONS else None})
     if due: _save('tools_sent.json', {'sig': due[0], 'at': now.isoformat()})
     if links: _save('links_sent.json', {'sig': links[0], 'at': now.isoformat()})
     if docs: _docs_taken(docs[0], now)
@@ -7037,6 +7089,11 @@ def main(argv=None):
                                              f'exit {POLL_LONG} honoured, {POLL_SHORT} not supported by the server, '
                                              f'{POLL_FAILED} failure')
     ap.add_argument('--session-id', help='heartbeat: the Claude Code session it is about (the launcher, on close)')
+    ap.add_argument('--close-reason', help='heartbeat session_closed: why it closed (' + ', '.join(CLOSE_REASONS) + '); '
+                                           'another value is dropped (PLN1305)')
+    ap.add_argument('--unless-closed-since', type=int, metavar='EPOCH',
+                    help='heartbeat session_closed: send nothing (prints "ja fechada") when a session_closed already '
+                         'reached Planou at or after EPOCH (the stop\'s delayed notice, PLN1305)')
     ap.add_argument('--title'); ap.add_argument('--context'); ap.add_argument('--ref')
     ap.add_argument('--task', action='append', help='the task (draft, approval, decision, pergunta, alert: the last one); '
                                                     'fila worker-start, worker start|ping: one more task (repeat)')
@@ -7148,7 +7205,8 @@ def main(argv=None):
         return 0
     if a.cmd == 'heartbeat':
         nt = datetime.fromtimestamp(int(a.next_heavy), timezone.utc) if a.next_heavy else None
-        out = heartbeat((a.arg or ['tick'])[0], next_tick=nt, session_id=a.session_id)
+        out = heartbeat((a.arg or ['tick'])[0], next_tick=nt, session_id=a.session_id, close_reason=a.close_reason,
+                        unless_closed_since=a.unless_closed_since)
         print('\n'.join(out) or 'ok')
         return 0
     if a.cmd == 'poll':

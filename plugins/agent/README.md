@@ -42,6 +42,16 @@ bash $S/scripts/runner.sh <instância>                # runner em background (in
 bash $S/scripts/runner.sh <instância> stop
 ```
 
+Parar de propósito (PLN1305): o `stop` que derrubou um runner e não foi seguido de um novo start em 90 s
+(`RUNNER_STOP_GRACE_S`) avisa o Planou com `session_closed`, em vez de deixar o agente mudo até o alerta "sem sinal"; o
+relançamento (`stop` e subir de novo) não manda nada, porque o `session_closed` fecha os workers abertos como
+interrompidos. Um start que já pegou a trava (`runner.lock`) e ainda está subindo conta como relançamento, e o aviso
+também não vai quando a sessão já fechou depois do stop (o `team` já mandou `exited`, `crash` ou `paused`) nem quando
+o stop vem da passagem para outro computador (`export_pack.py`, `RUNNER_STOP_NOTICE=0`). Todo `session_closed` (runner,
+`team`, janela do funcionário) leva o motivo (`stopped`, `paused`, `removed`, `moved`, `exited`, `window_closed`,
+`crash`, `unknown`) em `close_reason`, que só vai quando o contrato `/v1` copiado no plugin tiver o campo: até lá o
+heartbeat sai como antes, e o runner anota no `avisos.log` dele o motivo e se o heartbeat foi, falhou ou ficou de fora.
+
 Runner esquecido (PLN0383): o plugin traz um hook Stop do Claude Code (`hooks/hooks.json`, `scripts/stop_guard.py`).
 No fim de cada turno de uma sessão de agente (a instância vem do `TEAM_AGENT` do launcher ou do
 `cache/planou/transcript.path`), se esta sessão subiu o runner em background, não o parou com `stop` e nenhum runner da

@@ -20,9 +20,13 @@
 # Conversation: every 5 s a `stat` of the session transcript; only when it changed, `watch_core.transcript pump` sends
 # the new messages, the cost of each closed turn and the Remote Control link. Never wakes the session.
 # Session: on HUP/TERM/INT, or when the 5 s check finds the session process gone, heartbeat session_closed and leave
-# (session_restart when the window loop of employee.sh closed it on purpose: ~/.config/team/<instance>.restart).
+# (session_restart when the window loop of employee.sh closed it on purpose: ~/.config/team/<instance>.restart), with
+# close_reason (PLN1305): paused, removed or moved from that marker, unknown otherwise (watch_core.planou.CLOSE_REASONS).
 # Stop: `runner.sh <instancia> stop` stops every runner of the instance (each one's process group and tree: the long
-# poll, the sleep, the heavy tick) and waits for them to go; relaunch = stop and up again.
+# poll, the sleep, the heavy tick) and waits for them to go; relaunch = stop and up again. A stop that took a runner
+# down and that no start follows within RUNNER_STOP_GRACE_S (default 90 s) tells Planou session_closed with close_reason
+# stopped, unless the session already closed after it (PLN1305; before, the agent just went silent and Planou raised
+# no_signal 5 min later, see avisa_parada).
 # Moved (PLN1215): Planou answering "moved" (the employee now runs on another computer) ends the runner for good, with
 # tick.out and stdout `== MUDOU DE COMPUTADOR: ...` and the runner.stopped mark; it does not start again here while
 # data/planou-moved.json says so (see `mudou`).
@@ -147,6 +151,52 @@ runners() {   # every runner of this instance alive now: group leaders running t
     echo "$q"
   done
 }
+# PLN1305: a stop with the session going on left Planou with a silent agent, and no_signal 5 min later. A relaunch (stop
+# and up again) must send nothing: session_closed ends the agent's open workers as interrupted. So, detached (the stop
+# returns at once), it waits RUNNER_STOP_GRACE_S and gives up when runner.stopped is gone (a start removes it), a runner
+# is up, or runner.lock is held (a start takes it first, in `trava`, and may then spend up to 60 s waiting for it plus
+# confere_mudou and the rollout before it writes runner.pid); the same check runs again right before it sends. It sends
+# nothing either when a session_closed already reached Planou after the stop (the launcher's exited, crash or paused:
+# heartbeat --unless-closed-since). Otherwise session_closed with close_reason stopped. Only the mark's presence counts,
+# never its text: a second stop of a runner already down rewrites it and starts no waiter of its own. The provisioner's
+# pause, removal or move stops the runner and then writes ~/.config/team/<instance>.restart: a fresh one gives the
+# reason instead. avisos.log says whether the heartbeat went (enviado), failed (falhou) or was skipped (ja fechada).
+# RUNNER_STOP_NOTICE=0 (export_pack.py: another computer takes the agent over and may be up within the grace): no waiter.
+avisa_parada() {
+  [ "${RUNNER_STOP_NOTICE:-1}" = 0 ] && return 0
+  # no Planou for this instance (no block, no key, test mode): nothing to tell and no waiter left behind
+  PYTHONPATH="$S" timeout 8 python3 -m watch_core.planou --agent "$INST" --root "$ROOT" active >/dev/null 2>&1 || return 0
+  local grace=${RUNNER_STOP_GRACE_S:-90}
+  case "$grace" in ''|*[!0-9]*) grace=90;; esac
+  local body='
+    d=$2
+    fica() {   # 0 = still down: the mark there, no runner alive, nobody holding runner.lock
+      [ -e "$d/runner.stopped" ] || return 1
+      p=$(cat "$d/runner.pid" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 1
+      flock -n "$d/runner.lock" true 2>/dev/null
+    }
+    for _ in $(seq 1 "$1"); do sleep 1; fica || exit 0; done
+    r=stopped; rs="$HOME/.config/team/$4.restart"
+    if [ -f "$rs" ] && [ -n "$(find "$rs" -mmin -5 2>/dev/null)" ]; then
+      case "$(head -n 1 "$rs" 2>/dev/null)" in pausado*) r=paused;; removido*) r=removed;; saiu*) r=moved;; esac
+    fi
+    fica || exit 0
+    out=$(PYTHONPATH="$3" timeout 8 python3 -m watch_core.planou --agent "$4" --root "$5" heartbeat session_closed \
+      --close-reason "$r" --unless-closed-since "$6" 2>/dev/null); rc=$?
+    case "$rc:$out" in
+      0:*"ja fechada"*) res="nada enviado, a sessao ja fechou depois do stop";;
+      0:*"AVISO (planou)"*|0:*"FONTE QUEBRADA (planou)"*) res="heartbeat falhou";;
+      0:*) res="heartbeat enviado";;
+      124:*) res="heartbeat falhou (sem resposta em 8 s)";;
+      *) res="heartbeat falhou (codigo $rc)";;
+    esac
+    printf "%s\t%s\n" "$(date +%FT%T)" "parado sem novo start em $1 s: session_closed ($r): $res" >> "$2/avisos.log"'
+  if command -v setsid >/dev/null 2>&1; then
+    setsid -f bash -c "$body" avisa "$grace" "$D" "$S" "$INST" "$ROOT" "$(date +%s)" </dev/null >/dev/null 2>&1
+  else
+    ( bash -c "$body" avisa "$grace" "$D" "$S" "$INST" "$ROOT" "$(date +%s)" & ) </dev/null >/dev/null 2>&1
+  fi
+}
 # PLN0082: two launches in a row once left two runners of one instance, and a stop took down only the one in runner.pid.
 # The stop takes down every runner of the instance (the one in runner.pid and any other found in /proc).
 if [ "$2" = stop ]; then
@@ -165,6 +215,7 @@ if [ "$2" = stop ]; then
   rm -f "$D/runner.stop"; case " $alvos" in *" $(cat "$D/runner.pid" 2>/dev/null) "*) rm -f "$D/runner.pid";; esac
   alvos=${alvos% }
   if algum_vivo; then echo "runner $INST (pid ${alvos// /, }) nao saiu"; exit 1; fi
+  avisa_parada
   echo "runner $INST parado (pid ${alvos// /, })"; exit 0
 fi
 # lead a process group of its own (same pid, same session: the session check still walks up from here)
@@ -410,13 +461,16 @@ fecha_sessao() {   # the session is gone: tell Planou (only with the light loop 
   stop_poll
   # PLN0297: the window loop (employee.sh) closed the session on purpose and opens the next one right away: a fresh
   # ~/.config/team/<instance>.restart says so, and Planou gets session_restart (the employee stays up)
-  local phase=session_closed rs="$HOME/.config/team/$INST.restart"
+  # PLN1305: close_reason from the provisioner's marker; otherwise the session process vanished or a signal came, and a
+  # closed terminal, a shutdown and a kill look alike from here: unknown
+  local phase=session_closed reason=unknown rs="$HOME/.config/team/$INST.restart"
   if [ -f "$rs" ] && [ -n "$(find "$rs" -mmin -2 2>/dev/null)" ]; then
-    case "$(head -n 1 "$rs" 2>/dev/null)" in pausado*|removido*|saiu*) ;; *) phase=session_restart;; esac
+    case "$(head -n 1 "$rs" 2>/dev/null)" in pausado*) reason=paused;; removido*) reason=removed;; saiu*) reason=moved;;
+      *) phase=session_restart; reason=;; esac
   fi
   [ "$planou" = 1 ] && PYTHONPATH="$S" timeout 8 python3 -m watch_core.planou --agent "$INST" --root "$ROOT" heartbeat "$phase" \
-    ${SID:+--session-id "$SID"} >/dev/null 2>&1
-  printf '%s\t%s\n' "$(date +%FT%T)" "sessao $SID (pid $SPID) encerrada: $phase" >> "$D/avisos.log"
+    ${SID:+--session-id "$SID"} ${reason:+--close-reason "$reason"} >/dev/null 2>&1
+  printf '%s\t%s\n' "$(date +%FT%T)" "sessao $SID (pid $SPID) encerrada: $phase${reason:+ ($reason)}" >> "$D/avisos.log"
   [ "$(cat "$D/runner.pid" 2>/dev/null)" = "$$" ] && rm -f "$D/runner.pid"
   exit 0
 }
