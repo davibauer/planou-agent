@@ -36,7 +36,7 @@ left alone for good: never asked, never closed, no warning.
 
 State: sub-tree 'github' of the instance state. Extra CLI: --github all | show <repo#N | repo#issue/N> (read-only).
 """
-import re, sys, json, subprocess, urllib.parse
+import re, sys, json, subprocess, time, urllib.parse
 from datetime import datetime, timezone, timedelta
 
 import core, paths
@@ -52,14 +52,30 @@ MOTIVO_NOME = {'review_requested': 'pediram sua revisao', 'mention': 'mencionara
                'state_change': 'mudou de estado', 'subscribed': 'atividade', 'security_alert': 'ALERTA DE SEGURANCA', 'manual': 'atividade'}
 
 # ---------------- transporte ----------------
-def gh(args, raw=False):
-    """`gh api ...`; devolve JSON (ou texto com raw=True). Falha de auth/rede vira SystemExit com a causa."""
+# Transient failures of gh itself: GitHub answered with an empty or cut body (typical of the org-wide GraphQL search) or 502/504.
+TRANSITORIOS = ('unexpected end of json input', 'http 502', 'http 504')
+PAUSA_REPETE = 3   # seconds before the single retry
+_dormir = time.sleep   # tests replace it, so they never really wait
+
+def _transitorio(r):
+    err = ((r.stderr or '') + ' ' + (r.stdout or '')).lower()
+    return bool(r.returncode) and any(t in err for t in TRANSITORIOS)
+
+def _roda_gh(args):
     try:
-        r = subprocess.run(['gh', 'api'] + args, capture_output=True, text=True, timeout=120)
+        return subprocess.run(['gh', 'api'] + args, capture_output=True, text=True, timeout=120)
     except FileNotFoundError:
         sys.exit('gh nao instalado')
     except subprocess.TimeoutExpired:
         sys.exit('GitHub sem resposta (timeout no gh api)')
+
+def gh(args, raw=False):
+    """`gh api ...`; devolve JSON (ou texto com raw=True). Falha de auth/rede vira SystemExit com a causa. Falha transitoria
+    do proprio gh (corpo vazio/cortado, 502, 504) repete uma vez depois de uma pausa; so a segunda falha levanta."""
+    r = _roda_gh(args)
+    if _transitorio(r):
+        _dormir(PAUSA_REPETE)
+        r = _roda_gh(args)
     if r.returncode:
         err = (r.stderr or r.stdout).strip()
         if 'HTTP 401' in err or 'authentication' in err.lower() or 'gh auth login' in err:

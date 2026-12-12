@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.153.2 (2026-12-12)
+- A fonte github repete uma vez, depois de uma pausa curta, quando o GitHub devolve corpo vazio ou cortado ("unexpected end of JSON input") ou erro 502/504; só a segunda falha marca a fonte como quebrada, então o alerta de falha passageira não acorda mais a sessão.
+
 ## 0.153.1 (2026-12-08)
 - Gravações: uma gravação só é dada por pronta (para transcrever e para arquivar) depois de duas leituras iguais de tamanho e data, separadas por pelo menos um minuto. Antes, dois ticks seguidos em poucos segundos (o do runner e um manual) já contavam como duas leituras, e uma gravação ainda aberta podia ser tratada como terminada. A primeira vez que a gravação aparece, uma consulta avulsa e um registro guardado por uma versão anterior (sem a hora da leitura) nunca contam como pronta: a contagem começa ali.
 - Arquivamento: como arquivar apaga a gravação da pasta de origem, ele agora espera a gravação ficar parada (mesmo tamanho e mesma data) por pelo menos 10 minutos. A transcrição continua saindo depois de 1 minuto. Uma gravação pausada, ou um drive que devolve tamanho e data atrasados, não é mais arquivada só por parecer parada por 1 minuto. A configuração (`ATA_ARQUIVAR_S` ou `recordings.archive_s`) só aumenta essa espera: o mínimo são 10 minutos, e um valor menor, zero, negativo ou que não é número fica em 10 minutos.
