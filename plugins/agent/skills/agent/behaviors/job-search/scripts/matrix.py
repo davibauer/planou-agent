@@ -47,7 +47,7 @@ def main():
         import paths
         p = paths.STATE; paths.lock_state(); s = json.load(open(p))
         v = s['jobs']['tracked'].get(str(d['job']))
-        if v is None: sys.exit(f"vaga {d['job']} nao anotada")
+        if v is None: sys.exit(f"vaga {d['job']} nao anotada (rode judge.py --record antes do matrix.py --save)")
         v['match'] = summary(items); v['matrix'] = items
         fileio.write_json(p, s, indent=1, ensure_ascii=False)
         print(f"\n(gravado em {d['job']}: {v['match']})")

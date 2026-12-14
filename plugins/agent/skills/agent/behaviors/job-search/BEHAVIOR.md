@@ -127,7 +127,7 @@ tick: textos antigos de "armar" estão obsoletos. Modos de consulta (`mensagens`
 
 ## Para cada vaga destacada (forte / médio-forte)
 
-Feito pelo juiz (passo 4 do tick; regras em `behaviors/job-search/JUDGE.md`): anúncio inteiro, reputação e processo seletivo com fonte, segunda rodada pelo tipo da empresa (`company_check.py` para empresa brasileira), faixa (`pay_range`), convite de conexão para quem publicou e a matriz de aderência (`matrix.py --save`: nota na coluna Match e a tabela no Notion), tudo no arquivo de detalhe `data/judgments/<id>.md`. A sessão lê esse arquivo quando o usuário pergunta pela vaga ou pede o pacote de candidatura. Quando um recrutador ou proposta der um valor real, a sessão grava: `scout.py --observed-pay "<empresa>" "<cargo>" "<valor>" "<fonte e data>"`.
+Feito pelo juiz (passo 4 do tick; regras em `behaviors/job-search/JUDGE.md`): anúncio inteiro, reputação e processo seletivo com fonte, segunda rodada pelo tipo da empresa (`company_check.py` para empresa brasileira), faixa (`pay_range`), convite de conexão para quem publicou e a matriz de aderência (`matrix.py --save`, rodado depois do `judge.py --record`, porque antes a vaga ainda não está anotada: nota na coluna Match e a tabela no Notion), tudo no arquivo de detalhe `data/judgments/<id>.md`. A sessão lê esse arquivo quando o usuário pergunta pela vaga ou pede o pacote de candidatura. Quando um recrutador ou proposta der um valor real, a sessão grava: `scout.py --observed-pay "<empresa>" "<cargo>" "<valor>" "<fonte e data>"`.
 
 ## Funil
 

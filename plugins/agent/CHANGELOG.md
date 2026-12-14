@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.153.4 (2026-12-13)
+- O juiz de vagas do job-scout agora registra o lote (`judge.py --record`) antes de salvar a matriz de aderência (`matrix.py --save`): o `JUDGE.md`, o `BEHAVIOR.md` e a definição do `job-judge` dizem a ordem, e a recusa "nao anotada" do `matrix.py` aponta o que fazer.
+
 ## 0.153.3 (2026-12-12)
 - Parar o runner de propósito (`runner.sh <instância> stop`) com a sessão aberta não deixa mais o agente mudo até o alerta "sem sinal" do Planou: sem um novo start em 90 s, o runner avisa o Planou que a sessão fechou. O relançamento (parar e subir de novo, mesmo quando a subida demora) continua sem aviso, e o aviso também não vai quando a sessão já fechou depois do stop nem quando o agente passa para outro computador.
 - Todo aviso de sessão fechada (runner, `team` e janela do funcionário) já sabe o motivo (parado, pausado, removido, mudou de computador, saiu, janela fechada, erro ou desconhecido), e o runner anota no seu `avisos.log` o motivo e se o aviso foi, falhou ou ficou de fora; o motivo vai ao Planou assim que o contrato do Planou tiver o campo `close_reason`.

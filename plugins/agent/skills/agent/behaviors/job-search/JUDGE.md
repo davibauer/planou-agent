@@ -59,7 +59,9 @@ senioridade, formato, remoto).
   no idioma do anúncio: quem é o usuário, por que a vaga, sem colar CV) no detalhe. Ninguém envia nada daqui.
 - **Matriz de aderência** (requisito x experiência): um item por requisito do anúncio com `level` = `sim` (fez de
   verdade), `parcial` (adjacente) ou `nao`, `evidence` tirada **só** do `profile.md` (nunca inventar) e o que `study`
-  nos parciais. JSON `{"job": "<id>", "items": [...]}` num arquivo temporário e `python3 $J/matrix.py <arquivo> --save`.
+  nos parciais. JSON `{"job": "<id>", "items": [...]}` num arquivo temporário. O `--save` só funciona para vaga já
+  registrada: monte os itens aqui, mas rode `matrix.py <arquivo> --save --md <detalhe>` **depois** do `judge.py --record`
+  (seção Registrar); antes dele a vaga sai como `nao anotada` e a matriz é recusada.
 
 ## Reputação e processo seletivo
 
@@ -119,11 +121,11 @@ Alertas de vaga do próprio LinkedIn que a busca pública não traz, e e-mail de
 ## Registrar
 
 Um arquivo de detalhe por vaga julgada forte, médio-forte ou médio (o caminho sai de `python3 $J/judge.py --path <id>`):
-o que o anúncio pede, os portões, o encaixe, a reputação e o processo com as fontes, a faixa, a matriz (a tabela que o
-`matrix.py` imprimiu), o que perguntar ao recrutador e o convite de conexão. Fraco e fora: sem arquivo, só o motivo.
+o que o anúncio pede, os portões, o encaixe, a reputação e o processo com as fontes, a faixa, o que perguntar ao
+recrutador e o convite de conexão (a matriz entra depois, pelo `matrix.py --md`). Fraco e fora: sem arquivo, só o motivo.
 
-Depois, **um comando só** para todas as vagas: um JSON (lista) num arquivo temporário e `python3 $J/judge.py --record
-<arquivo>`:
+Primeiro, **um comando só** para todas as vagas: um JSON (lista) num arquivo temporário e
+`python3 $J/judge.py --record <arquivo>`:
 
 ```json
 [{"id": "<id>", "decision": "aplicar", "fit": "forte", "reason": "<uma linha>", "pay_range": "<faixa>"},
@@ -134,6 +136,10 @@ Depois, **um comando só** para todas as vagas: um JSON (lista) num arquivo temp
 O `--record` confere o formato (categoria, decisão coerente, motivo numa linha), grava pelo `scout.py --job` (a nota
 começa pela categoria, porque o funil, o Notion e a lista curta leem o encaixe dali) e imprime as linhas do veredito.
 Linha com `??` é erro seu: corrigir o item e rodar de novo só com ele.
+
+Só depois do `--record`, para cada vaga forte ou médio-forte, rode
+`python3 $J/matrix.py <arquivo> --save --md <arquivo de detalhe>` (a nota da coluna Match e a tabela no Notion, e a
+seção da matriz no detalhe). A ordem é sempre `--record` primeiro e `matrix.py --save` depois.
 
 ## O que devolver (só isto, é o que entra na sessão)
 
