@@ -44,9 +44,11 @@ proven over; otherwise only the refused package goes and the exit is 3 (the same
 tells Planou).
 
 A move that ended on the page (cancelled, failed, expired) leaves nothing here: its key, credential and package go as
-soon as it is proven over (the move's state, a 404 with not_found, the credential's time, or a 401 confirmed by the claim
-with the code: Planou answers invalid_code for an ended move; a 401 alone may be another command on this computer that took a
-new credential for the same move, and without the code the folder stays until the credential's time ends). An
+soon as it is proven over (the move's state, a 404 with move_not_found, the credential's time, or a 401 confirmed by the
+claim with the code: Planou answers invalid_code for a move that ended badly; a 401 alone may be another command on this
+computer that took a new credential for the same move, and without the code the folder stays until the credential's time
+ends). A 404 with the generic not_found is a Planou without the move routes (an older version): never an end, the key
+stays (exit 3). An
 instance this move restored here and Planou never took (the step restored) is set aside in
 ~/.config/agent-provisioner/departed/<inst>-<date>-mudanca-encerrada, whole (secrets and data kept, as any departed/
 copy: an answer lost on the way may hide a move that did end here) and with runner.stopped: the origin turns its runner
@@ -55,12 +57,21 @@ by this computer's clock) the claim with the code decides: invalid_code sets the
 alive on Planou) keeps it where it is, runner never started. What the restore put outside the instance's folder
 (workspace, repositories, memory, the computer's credentials) stays where it is.
 
+A move that ended well (done) answers the claim with 409 move_done (Planou v0.221.0, PLN1385): the restore was taken.
+Every claim of this command tells it: the first one (a resume whose GET /v1/move/<id> got a 401: Planou revokes the
+credential of an ended move), the one after a 401 in the middle of the run (refused) and the throwaway one when the
+move's folder is gone (over_by_claim). With the copy restored here (data/restored.json with the move id or the code's
+digest, or the instance the move's folder names) it is this computer's: move_told is set, the key and the credential go,
+exit 0, never set aside, and "Para ligar" only when its runner is not up. Without a copy here the move was done on
+another computer: exit 14, and only the pair this run made goes.
+
 Exit: 0 ok; 2 usage; 3 Planou unreachable or the download cut (run again); 4 no code or the code is invalid or expired;
 5 gpg or libsodium missing; 6 code already used by another computer; 7 the move ended on the page (cancelled, failed,
 expired; a restored copy goes aside) or its credential stopped working; 8 the words of Planou differ from this computer's; 9 the wait ran out;
 10 package refused (SHA-256, gpg, sealed key) and Planou took the error; 11 runner of an existing instance alive; 12
 package of another instance or format; 13 restore stopped halfway or a local error opening the package, such as a full
-disk (the key, the credential and the package stay: run again).
+disk (the key, the credential and the package stay: run again); 14 the move was already done on another computer (the
+claim's move_done without a copy restored here).
 """
 import getpass, hashlib, http.client, json, os, platform, re, shutil, socket, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -94,6 +105,14 @@ class Net(Exception):
 class Ended(Fail):
     """The move is over on Planou, proven (its state, a 404, the credential's time, the claim's invalid_code): the
     move's folder is already gone here."""
+
+
+class Done(Ended):
+    """The claim answered 409 move_done: the move ended well, the restore was taken. Not an end to clean up as the other
+    Ended (never set aside): finished() decides by the copy restored here. st is the move's folder the claim used."""
+    def __init__(self, msg, st=None):
+        super().__init__(14, msg)
+        self.st = st
 
 
 class Renewed(Exception):
@@ -241,6 +260,7 @@ class Api:
         self.base, self.host, self.credential = base, host, None
         self.code = self.computer = self.move_id = self.digest = None    # the code only in memory, for the whole run
         self.reclaimed = False
+        self.made = False                     # the move's folder was made by this run (a pair before the claim)
 
     def request(self, method, path, body=None, auth=True, headers=None):
         h = {'User-Agent': user_agent('agent'), 'Accept': 'application/json', **(headers or {})}
@@ -286,12 +306,21 @@ def error_of(body):
     return (e.get('code'), e.get('message')) if isinstance(e, dict) else (None, None)
 
 
-def not_found(status, body):
-    """A 404 with Planou's JSON error.code not_found. Planou answers it for a move it does not know and also for any
-    /v1 route it does not know (UseStatusCodePages in Program.cs), so it is proof only where the route exists for sure:
-    GET /v1/move/<id>, the same route that found this move before. A 404 without it (a proxy, a page of the tunnel) is
-    never proof that a live move is over."""
+def move_gone(status, body):
+    """A 404 with error.code move_not_found: Planou has the move routes and the move is not there (deleted), proof that
+    it is over (Planou v0.221.0). For its own move Planou answers 401 once it ends; this is the rare deleted one."""
+    return status == 404 and error_of(body)[0] == 'move_not_found'
+
+
+def no_route(status, body):
+    """A 404 with the generic error.code not_found: a /v1 route this Planou does not know (UseStatusCodePages in
+    Program.cs), as an older version without the hosted move. Never an end: the key stays. A 404 without Planou's JSON
+    (a proxy, a page of the tunnel) is never one either."""
     return status == 404 and error_of(body)[0] == 'not_found'
+
+
+NO_ROUTE = ('o Planou respondeu 404 not_found na rota da mudança (uma versão sem a mudança hospedada?): nada foi apagado; '
+            'confira a versão do Planou e rode o mesmo comando de novo')
 
 
 # ---------------------------------------------------------------- the code
@@ -372,7 +401,7 @@ def fetch(api, st, part, have, size):
         code, msg = error_of(body)
         if e.code == 401: refused(api, st)            # Renewed (the same request again), Ended or Fail
         s = status_of(api, st)                         # 409 not_ready, 404: over (Ended), or not downloadable any more
-        if e.code == 404 and not not_found(e.code, body):   # not Planou's (a proxy) and the move alive: try again
+        if e.code == 404 and code != 'move_not_found':   # not Planou's (a proxy) or no route, the move alive: try again
             raise Net('o Planou respondeu 404 sem ser ele (proxy ou túnel)') from None
         raise Fail(7, f'o pacote não está mais disponível no Planou ({code or e.code}, mudança em {s.get("state")}): '
                       f'{msg or "confira a página do funcionário"}') from None
@@ -468,8 +497,8 @@ def logins_detail(done, missing):
 
 # ---------------------------------------------------------------- the steps
 
-CRED_GONE = ('a credencial da mudança parou de valer, e sem o código não dá para saber se a mudança terminou na página '
-             '(cancelada, falhou ou venceu) ou se outro comando neste computador pegou uma credencial nova. Rode o mesmo '
+CRED_GONE = ('a credencial da mudança parou de valer, e sem o código não dá para saber se a mudança terminou (concluída, '
+             'ou cancelada, falhou ou venceu na página) ou se outro comando neste computador pegou uma credencial nova. Rode o mesmo '
              'comando com o código no ambiente (PLANOU_JOIN_CODE=<código>): se a mudança terminou, a chave e o pacote '
              'daqui são apagados; sem isso, eles saem sozinhos quando o prazo da credencial acabar')
 
@@ -489,7 +518,8 @@ def refused(api, st):
     """A 401 on the move's credential: Planou ended the move (it revokes the credential of an ended move), or another
     command on this computer took a new credential for the same move (the claim with the same key). Raises Renewed
     when the credential is good again, Ended when the claim (invalid_code, code_used) or the credential's time proves
-    the move over, Fail 7 when nothing proves it (no code here: the folder stays until the credential's time ends)."""
+    the move over, Done when the claim answers move_done (ended well: finished() decides by the copy here), Fail 7 when
+    nothing proves it (no code here: the folder stays until the credential's time ends)."""
     disk = st.credential()
     if disk and disk != api.credential:               # another command of this move wrote a new one: use it
         api.credential = disk
@@ -529,7 +559,8 @@ def status_of(api, st):
         code, s = authed(api, st, 'GET', f'/move/{st.move_id}')
     except Net as e:
         raise Fail(3, f'o Planou não respondeu ({e}): rode o mesmo comando de novo') from None
-    if not_found(code, s): raise ended(st, 'a mudança não existe mais no Planou')
+    if move_gone(code, s): raise ended(st, 'a mudança não existe mais no Planou')
+    if no_route(code, s): raise Fail(3, NO_ROUTE)
     if code != 200 or not isinstance(s, dict):
         raise Fail(3, f'resposta inesperada do Planou ({code}): rode o mesmo comando de novo')
     if s.get('state') in ENDED: raise ended(st, ended_text(s.get('state'), s.get('detail')))
@@ -668,6 +699,33 @@ def over_here(e, api):
                        'computador. Para trazer o funcionário, peça um novo comando na página')
 
 
+def finished(e, api):
+    """The claim's move_done: the move ended well on Planou. The copy restored here (by the move id, the code's digest
+    or the instance the move's folder names) is this computer's for good: move_told, the key and the credential go,
+    exit 0 (never set aside: the origin does not turn its runner back on). Without one, the move was done on another
+    computer: Fail 14, and only the folder this run made goes."""
+    st = e.st
+    move_id = (st.move_id if st else None) or api.move_id
+    here, _ = restored_here(move_id, api.digest)
+    named = st.info.get('instance') if st else None
+    if not here and named and os.path.isdir(os.path.join(paths.wc.agent_base(), named)) \
+            and (restored_marks().get(named) or {}).get('move_id') in (None, move_id):    # never another move's copy
+        here = named
+    if not here:
+        if st and api.made: st.remove()
+        raise Fail(14, 'esta mudança já foi concluída em outro computador: o funcionário já está lá, e nenhuma cópia dele '
+                       'desta mudança foi restaurada neste. Nada foi restaurado nem apagado aqui. Para trazê-lo para cá, '
+                       'peça um novo comando na página do funcionário')
+    mark_told(here)
+    if st: st.remove()
+    say(f'== a mudança já terminou: {here} já foi recebido neste computador e o Planou aceitou o restore; chave privada '
+        'e credencial da mudança apagadas daqui')
+    pid = export_restore.runner_alive(os.path.join(paths.wc.agent_base(), here))
+    if pid: say(f'o runner de {here} já está ligado (pid {pid})')
+    else: start_hint(here)
+    return 0
+
+
 def start_hint(name):
     for line in [''] + export_restore.start_lines(name): say(line)
 
@@ -683,6 +741,8 @@ def claim(api, st, code, computer):
     if status == 200 and isinstance(resp, dict) and resp.get('move_id') and resp.get('credential'):
         return resp
     c, msg = error_of(resp)
+    if c == 'move_done':
+        raise Done(msg or 'Esta mudança já foi concluída: o funcionário já está no computador novo.', st)
     if c == 'code_used':
         raise Fail(6, msg or 'Este código já foi usado por outro computador. Peça um novo comando na página do funcionário.')
     if c == 'invalid_code':
@@ -699,8 +759,9 @@ def wait_uploaded(api, st, deadline):
         except Net as e:
             s, code = None, None
             if told != 'net': say(f'  o Planou não respondeu ({e}); tentando de novo'); told = 'net'
-        if not_found(code, s): raise ended(st, 'a mudança não existe mais no Planou')
-        if code == 404 and told != 'net':              # not Planou's not_found (a proxy): never an end, ask again
+        if move_gone(code, s): raise ended(st, 'a mudança não existe mais no Planou')
+        if no_route(code, s): raise Fail(3, NO_ROUTE)
+        if code == 404 and told != 'net':              # not Planou's JSON (a proxy): never an end, ask again
             say('  o Planou respondeu 404 sem dizer que a mudança acabou; tentando de novo'); told = 'net'
         if code == 200 and isinstance(s, dict):
             state = s.get('state')
@@ -721,8 +782,8 @@ def wait_uploaded(api, st, deadline):
 
 def over_by_claim(api, base, host, digest):
     """Without the move's folder, the claim with the code and a throwaway pair: invalid_code proves the move over
-    (True); code_used is a move still alive on the key that went (False). The pair goes right after; the network is
-    Fail 3 (nothing set aside)."""
+    (True); code_used is a move still alive on the key that went (False); move_done raises Done (ended well: the copy
+    here stays). The pair goes right after; the network is Fail 3 (nothing set aside)."""
     probe = new_state(base, host, digest)
     try:
         claim(api, probe, api.code, api.computer)
@@ -799,6 +860,8 @@ def receive(name, opts):
         code = code_from_stdin() or None           # a piped code wins over the resume without code
     try:
         return take(api, base, base_url, host, name, opts, code)
+    except Done as e:
+        return finished(e, api)
     except Ended as e:
         return over_here(e, api)
 
@@ -833,7 +896,8 @@ def take(api, base, base_url, host, name, opts, code):
             c, s = api.call('GET', f'/move/{st.move_id}')
         except Net as e:
             raise Fail(3, f'o Planou não respondeu ({e}): rode o mesmo comando de novo') from None
-        if not_found(c, s): raise ended(st, 'a mudança não existe mais no Planou')
+        if move_gone(c, s): raise ended(st, 'a mudança não existe mais no Planou')
+        if no_route(c, s): raise Fail(3, NO_ROUTE)
         if c == 404:
             raise Fail(3, 'o Planou respondeu 404 sem dizer que a mudança acabou (um proxy no caminho?): nada foi apagado; '
                           'rode o mesmo comando de novo')
@@ -851,7 +915,7 @@ def take(api, base, base_url, host, name, opts, code):
             st = find_state(base, base_url, digest)
         if not mv.normalize_code(code): raise Fail(4, 'o código não tem a forma PLN-XXXX-XXXX')
         fresh = st is None
-        if fresh: st = new_state(base, host, digest)
+        if fresh: st = new_state(base, host, digest); api.made = True
         api.host = st.info.get('host') or host
         pk, _ = st.keys()
         if not pk: raise Fail(7, 'a chave desta mudança já foi apagada aqui: peça um novo comando na página do funcionário')

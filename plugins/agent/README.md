@@ -108,8 +108,9 @@ religa o runner); queda de rede, interrupção ou erro local ao abrir o pacote (
 credencial de um pacote recusado só saem depois que o Planou aceita o erro (200) ou que o fim é comprovado; sem isso sai
 só o pacote recusado, com saída 3, e o mesmo comando de novo baixa outra vez e avisa o Planou. Mudança que terminou na página (cancelada, falhou ou venceu)
 não deixa nada aqui: chave privada, credencial e pacote são apagados assim que o fim é comprovado (estado da mudança,
-404 com `not_found` do Planou (um 404 de proxy não conta), prazo da credencial, ou um 401 conferido pelo pedido com o código, que o Planou recusa com `invalid_code` numa
-mudança encerrada; um 401 sozinho pode ser outro comando neste computador que pegou credencial nova, e sem o código a
+404 com `move_not_found` do Planou (um 404 de proxy não conta, nem o `not_found` genérico de um Planou sem as rotas da
+mudança: a chave fica, saída 3), prazo da credencial, ou um 401 conferido pelo pedido com o código, que o Planou recusa
+com `invalid_code` numa mudança que terminou mal; um 401 sozinho pode ser outro comando neste computador que pegou credencial nova, e sem o código a
 pasta fica até o prazo da credencial acabar). O "Para ligar" só aparece depois de o Planou aceitar o passo `restored`
 (`move_told` no `data/restored.json`); a cópia restaurada de uma mudança que terminou antes disso vai para
 `~/.config/agent-provisioner/departed/<instância>-<data>-mudanca-encerrada`, inteira (segredos e dados ficam, como em
@@ -117,11 +118,17 @@ toda cópia do `departed/`) e com `runner.stopped` (a origem religa o runner, e 
 podem existir); o que o restore pôs fora da pasta da instância (workspace, repositórios, memória, credenciais do
 computador) fica onde está. Sem a pasta da mudança (o prazo da credencial acabou pelo relógio daqui), quem decide é o
 pedido com o código: `invalid_code` põe a cópia de lado; `code_used` (a mudança segue viva no Planou) deixa a cópia onde
-está, sem ligar o runner, e a saída diz o que conferir na página. Saídas: 0 ok; 2 uso; 3 Planou sem resposta, download
+está, sem ligar o runner, e a saída diz o que conferir na página. Mudança que terminou bem responde ao pedido com o
+código com `409 move_done` (Planou v0.221.0), em qualquer dos pedidos (retomada depois de um 401, 401 no meio do caminho
+ou sem a pasta da mudança): com a cópia restaurada neste computador (`data/restored.json` ou a instância da pasta da
+mudança), ela é daqui, ganha `move_told`, a chave e a credencial são apagadas e a saída é 0, nunca para o `departed/`; o
+"Para ligar" só aparece se o runner dela não está ligado. Sem cópia aqui, a mudança foi concluída em outro computador:
+saída 14, e só a pasta que esta execução criou sai. Saídas: 0 ok; 2 uso; 3 Planou sem resposta, download
 cortado ou pacote recusado que o Planou ainda não soube (rode de novo); 4 sem código ou código inválido; 5 sem gpg ou libsodium; 6 código já usado por outro computador; 7 a
 mudança terminou na página (a cópia restaurada vai para departed/) ou a credencial parou de valer; 8 palavras diferentes; 9 o prazo acabou; 10 pacote recusado (e o Planou soube);
 11 runner da instância de mesmo nome ligado; 12 pacote de outra instância; 13 restore parado no meio ou erro local ao
-abrir o pacote, como disco cheio (chave, credencial e pacote ficam: rode de novo). O formato comum
+abrir o pacote, como disco cheio (chave, credencial e pacote ficam: rode de novo); 14 mudança já concluída em outro
+computador. O formato comum
 com a origem (par, K, K selada, senha da K, palavras) fica em `scripts/export_move.py`.
 
 Funcionário levado para outro computador (PLN1215, com o Planou da PLN1213): o heartbeat leva o `host` e o long poll de

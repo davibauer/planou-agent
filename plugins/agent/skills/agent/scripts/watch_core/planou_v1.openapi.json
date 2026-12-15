@@ -760,6 +760,21 @@
                     },
                     "description": "The weekly quota pace as the runner sees it: holding true while it starts no new work because the subscription's week is used above the share of the week that passed (only with the employee's pace option on and without the permission to exceed). The employee's sheet shows it until until. holding false clears it. An invalid object is dropped, never a refusal.",
                     "nullable": true
+                  },
+                  "close_reason": {
+                    "enum": [
+                      "stopped",
+                      "paused",
+                      "removed",
+                      "moved",
+                      "exited",
+                      "window_closed",
+                      "crash",
+                      "unknown"
+                    ],
+                    "type": "string",
+                    "description": "Only on session_closed: why the session closed. stopped: the runner was stopped on purpose; paused, removed, moved: the provisioner paused it, removed it or moved it to another computer; exited: Claude Code left with code 0 (/exit); window_closed: the employee's window closed; crash: Claude Code left with an error code (only when it is known to be an error); unknown: the session vanished or got a signal (a closed terminal, a shutdown and a kill look alike). stopped, paused, removed and moved never raise an alert, not even with tasks waiting; exited and window_closed raise offline_with_queue only with tasks waiting, as without a reason; crash raises one with an empty queue too; unknown may raise not_back when the employee is not back past its usual time. A specific reason wins over an unknown (or absent) one sent up to 60 s after it for the same session_id (or without one). Another value is kept as unknown, never a refusal; absent = as before.",
+                    "nullable": true
                   }
                 }
               }
@@ -3997,6 +4012,222 @@
         }
       }
     },
+    "/v1/move/claim": {
+      "post": {
+        "tags": [
+          "move"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "The move code from the employee's page (from the environment, never an argument)."
+                  },
+                  "public_key": {
+                    "type": "string",
+                    "description": "The destination's ephemeral X25519 public key: 32 bytes, base64."
+                  },
+                  "host": {
+                    "type": "string",
+                    "description": "This computer's real hostname; every later call sends it again in the X-Move-Host header."
+                  },
+                  "computer": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "os": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveClaimResponseV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/move/{id}": {
+      "get": {
+        "tags": [
+          "move"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveStatusV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/move/{id}/package": {
+      "get": {
+        "tags": [
+          "move"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/move/{id}/step": {
+      "post": {
+        "tags": [
+          "move"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "step": {
+                    "enum": [
+                      "prereqs",
+                      "plugin",
+                      "downloaded",
+                      "restored",
+                      "logins",
+                      "runner"
+                    ],
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "running",
+                      "done",
+                      "error"
+                    ],
+                    "type": "string"
+                  },
+                  "detail": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveStatusV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/provisioner/agents": {
       "get": {
         "tags": [
@@ -4422,6 +4653,226 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JoinClaimResponseV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "provisioner_key": []
+          }
+        ]
+      }
+    },
+    "/v1/provisioner/moves": {
+      "get": {
+        "tags": [
+          "provisioner"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionerMovesResponseV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "provisioner_key": []
+          }
+        ]
+      }
+    },
+    "/v1/provisioner/moves/{moveId}/complete": {
+      "post": {
+        "tags": [
+          "provisioner"
+        ],
+        "parameters": [
+          {
+            "name": "moveId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "parts": {
+                    "type": "integer"
+                  },
+                  "size": {
+                    "type": "integer"
+                  },
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "sealed_key": {
+                    "type": "string",
+                    "description": "K sealed for the destination's public key (crypto_box_seal of 32 bytes = 80 bytes), base64."
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionerMoveV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "provisioner_key": []
+          }
+        ]
+      }
+    },
+    "/v1/provisioner/moves/{moveId}/failed": {
+      "post": {
+        "tags": [
+          "provisioner"
+        ],
+        "parameters": [
+          {
+            "name": "moveId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "detail": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionerMoveV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "provisioner_key": []
+          }
+        ]
+      }
+    },
+    "/v1/provisioner/moves/{moveId}/parts/{n}": {
+      "put": {
+        "tags": [
+          "provisioner"
+        ],
+        "description": "Raw body (application/octet-stream), at most part_max_bytes, with the header X-Part-Sha256: the part's SHA-256 (64 hex). One part at a time per move: while another part (or the join) is written, 409 part_busy; send in sequence and retry.",
+        "parameters": [
+          {
+            "name": "moveId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovePartV1"
                 }
               }
             }
@@ -7780,6 +8231,21 @@
             },
             "description": "The weekly quota pace as the runner sees it: holding true while it starts no new work because the subscription's week is used above the share of the week that passed (only with the employee's pace option on and without the permission to exceed). The employee's sheet shows it until until. holding false clears it. An invalid object is dropped, never a refusal.",
             "nullable": true
+          },
+          "close_reason": {
+            "enum": [
+              "stopped",
+              "paused",
+              "removed",
+              "moved",
+              "exited",
+              "window_closed",
+              "crash",
+              "unknown"
+            ],
+            "type": "string",
+            "description": "Only on session_closed: why the session closed. stopped: the runner was stopped on purpose; paused, removed, moved: the provisioner paused it, removed it or moved it to another computer; exited: Claude Code left with code 0 (/exit); window_closed: the employee's window closed; crash: Claude Code left with an error code (only when it is known to be an error); unknown: the session vanished or got a signal (a closed terminal, a shutdown and a kill look alike). stopped, paused, removed and moved never raise an alert, not even with tasks waiting; exited and window_closed raise offline_with_queue only with tasks waiting, as without a reason; crash raises one with an empty queue too; unknown may raise not_back when the employee is not back past its usual time. A specific reason wins over an unknown (or absent) one sent up to 60 s after it for the same session_id (or without one). Another value is kept as unknown, never a refusal; absent = as before.",
+            "nullable": true
           }
         }
       },
@@ -8395,6 +8861,301 @@
           }
         }
       },
+      "MoveClaimRequestV1": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The move code from the employee's page (from the environment, never an argument)."
+          },
+          "public_key": {
+            "type": "string",
+            "description": "The destination's ephemeral X25519 public key: 32 bytes, base64."
+          },
+          "host": {
+            "type": "string",
+            "description": "This computer's real hostname; every later call sends it again in the X-Move-Host header."
+          },
+          "computer": {
+            "type": "string",
+            "nullable": true
+          },
+          "os": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "MoveClaimResponseV1": {
+        "required": [
+          "move_id",
+          "agent_id",
+          "name",
+          "credential",
+          "credential_expires_at",
+          "words",
+          "state"
+        ],
+        "type": "object",
+        "properties": {
+          "move_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "credential": {
+            "type": "string",
+            "description": "Bearer credential of this move only (pl_mv_...), with the X-Move-Host header. Keep it in a 0600 file next to the private key; the same command on the same computer (same public key and host) gets a new one and the previous stops working."
+          },
+          "credential_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "words": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "3 words of the public key: SHA-256 of its 32 raw bytes, bytes 0, 1 and 2 index the list of 256 words (MoveWords in the API). The page shows the same ones."
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "claimed",
+              "confirmed",
+              "uploading",
+              "uploaded",
+              "restored",
+              "done",
+              "cancelled",
+              "failed",
+              "expired"
+            ],
+            "type": "string"
+          }
+        }
+      },
+      "MoveCompleteRequestV1": {
+        "type": "object",
+        "properties": {
+          "parts": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sealed_key": {
+            "type": "string",
+            "description": "K sealed for the destination's public key (crypto_box_seal of 32 bytes = 80 bytes), base64."
+          }
+        }
+      },
+      "MoveFailedRequestV1": {
+        "type": "object",
+        "properties": {
+          "detail": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "MovePartV1": {
+        "required": [
+          "n",
+          "size",
+          "sha256",
+          "stored"
+        ],
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "stored": {
+            "type": "boolean",
+            "description": "false when the same part (same SHA-256) was already here: nothing written again."
+          }
+        }
+      },
+      "MoveStatusV1": {
+        "required": [
+          "move_id",
+          "agent_id",
+          "name",
+          "state",
+          "host",
+          "words",
+          "confirmed_at",
+          "size",
+          "sha256",
+          "sealed_key",
+          "credential_expires_at",
+          "detail",
+          "steps"
+        ],
+        "type": "object",
+        "properties": {
+          "move_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "claimed",
+              "confirmed",
+              "uploading",
+              "uploaded",
+              "restored",
+              "done",
+              "cancelled",
+              "failed",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "host": {
+            "type": "string",
+            "nullable": true
+          },
+          "words": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "sha256": {
+            "type": "string",
+            "nullable": true
+          },
+          "sealed_key": {
+            "type": "string",
+            "description": "K sealed for the public key (crypto_box_seal, 80 bytes, base64), while the package can be downloaded.",
+            "nullable": true
+          },
+          "credential_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoveStepV1"
+            }
+          }
+        }
+      },
+      "MoveStepRequestV1": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "enum": [
+              "prereqs",
+              "plugin",
+              "downloaded",
+              "restored",
+              "logins",
+              "runner"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "done",
+              "error"
+            ],
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "MoveStepV1": {
+        "required": [
+          "step",
+          "state",
+          "detail",
+          "at"
+        ],
+        "type": "object",
+        "properties": {
+          "step": {
+            "enum": [
+              "responded",
+              "prereqs",
+              "plugin",
+              "confirmed",
+              "packing",
+              "sent",
+              "downloaded",
+              "restored",
+              "logins",
+              "runner"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "todo",
+              "running",
+              "done",
+              "error"
+            ],
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
       "NullableOfAskKind": {
         "enum": [
           "decision",
@@ -8812,6 +9573,122 @@
           "detail": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "ProvisionerMoveV1": {
+        "required": [
+          "move_id",
+          "agent_id",
+          "name",
+          "state",
+          "public_key",
+          "host",
+          "computer",
+          "confirmed_at",
+          "credential_expires_at",
+          "uploaded_at",
+          "size",
+          "sha256",
+          "max_bytes",
+          "part_max_bytes",
+          "parts",
+          "detail"
+        ],
+        "type": "object",
+        "properties": {
+          "move_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "confirmed",
+              "uploading",
+              "uploaded",
+              "restored",
+              "done",
+              "cancelled",
+              "failed",
+              "expired"
+            ],
+            "type": "string",
+            "description": "cancelled, failed and expired (for 24 h): turn the runner back on here."
+          },
+          "public_key": {
+            "type": "string",
+            "nullable": true
+          },
+          "host": {
+            "type": "string",
+            "nullable": true
+          },
+          "computer": {
+            "type": "string",
+            "nullable": true
+          },
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "credential_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "sha256": {
+            "type": "string",
+            "nullable": true
+          },
+          "max_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "part_max_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MovePartV1"
+            }
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ProvisionerMovesResponseV1": {
+        "required": [
+          "moves"
+        ],
+        "type": "object",
+        "properties": {
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProvisionerMoveV1"
+            }
           }
         }
       },
@@ -12492,6 +13369,9 @@
   "tags": [
     {
       "name": "provisioner"
+    },
+    {
+      "name": "move"
     },
     {
       "name": "agents"

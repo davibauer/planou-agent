@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.154.1 (2026-12-15)
+- Receber um funcionário pelo Planou: rodar o mesmo comando de novo depois que a mudança terminou bem (a resposta do Planou se perdeu no caminho, por exemplo) não fica mais pedindo para tentar de novo para sempre. Com a cópia restaurada neste computador, o comando diz que a mudança já terminou, apaga a chave e a credencial da mudança e sai com sucesso, sem pôr a cópia de lado; o "Para ligar" só aparece se o runner dela ainda não está ligado. Sem cópia aqui, ele avisa que a mudança já foi concluída em outro computador (saída 14) e não apaga nada que não tenha criado.
+- Uma mudança apagada no Planou (404 `move_not_found`) conta como fim e limpa a chave daqui; o 404 `not_found` genérico de um Planou sem as rotas da mudança guarda a chave e pede para rodar de novo.
+
 ## 0.154.0 (2026-12-15)
 - Levar um funcionário pelo Planou, lado do computador de destino (PLN1381): `agent.py [<instância>] --receive`, com o código de uso único no ambiente (`PLANOU_JOIN_CODE`) ou na entrada padrão, nunca em argumento. Gera uma chave efêmera deste computador, mostra as 3 palavras que a página do funcionário também mostra, espera a pessoa confirmar "É este computador", baixa o pacote cifrado do Planou (com retomada de onde parou), confere o sha256 antes de abrir e restaura o funcionário como o `--restore`, mas sem senha digitada e com o Planou ligado no config.
 - No fim ele pede os logins pessoais um por um (Enter quando terminar, `p` para pular); os pulados aparecem na ficha como "falta login de X" com o comando. A chave privada, o pacote baixado e a credencial da mudança são apagados deste computador.
