@@ -87,6 +87,13 @@ from the inventory answer (an answer out of shape, a re-paired computer or a rec
 did not move). A data/planou-moved.json whose host is not this machine came in an export package: ignored and removed. Its
 session, config and agents.json entry are left alone.
 
+The hosted move from this computer (PLN1386, move_origin.py): every pass reads GET /v1/provisioner/moves; a move the
+person confirmed on the employee's page waits for the handoff (data/handoff.md, up to 5 min), then `agent.py <inst>
+--export --to-key <public key> --upload <move>` runs detached (export_upload.py: stops the runner, packs, encrypts for
+the destination's key, sends in parts, completes), one move at a time and taken up again after a restart. A move that
+ends without going (cancelled, failed, expired) turns the runner back on (runner.stopped out, the window restarts the
+session); while the package is on Planou the runner stays stopped.
+
 Secrets: the key is never printed, logged, passed as a process argument or put in an environment variable; it goes
 from the HTTP answer straight to the 0600 file. The provisioner's own credential (PLANOU_PROVISIONER_KEY=pl_pv_...) is
 read from ~/.config/agent-provisioner/secrets/planou.env, which must be 0600, and stays in memory. It comes from
@@ -279,14 +286,17 @@ class Planou:
         # no proxy, ever: a proxy adds forwarding headers and Planou refuses them (403 not_local)
         self._open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
-    def _call(self, method, path, body=None):
-        data = None if body is None else json.dumps(body).encode()
+    def _call(self, method, path, body=None, raw=None, headers=None):
+        """JSON in and out; raw: a binary body (application/octet-stream) instead of JSON, with extra headers."""
+        data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
         req = urllib.request.Request(self.base + path, data=data if data is not None else (b'' if method == 'POST' else None),
                                      method=method)
         req.add_header('Authorization', 'Bearer ' + self._cred)
         req.add_header('Accept', 'application/json')
         req.add_header('User-Agent', USER_AGENT)
-        if data is not None: req.add_header('Content-Type', 'application/json')
+        if raw is not None: req.add_header('Content-Type', 'application/octet-stream')
+        elif data is not None: req.add_header('Content-Type', 'application/json')
+        for k, v in (headers or {}).items(): req.add_header(k, v)
         try:
             with self._open(req, timeout=self.timeout) as r:
                 raw = r.read()
@@ -315,6 +325,20 @@ class Planou:
         # PLN1216: the hostname of today, the very string the runner sends (heartbeat, ?host=): Planou keeps the last one
         # told, so a renamed computer still matches its employees' "moved". A Planou before PLN1213 ignores it.
         return self._call('POST', '/provisioner/inventory', {'agents': items, 'host': socket.gethostname()})
+
+    # PLN1386: the hosted move, from this (the origin) computer: Planou's PLN1375 (/v1/provisioner/moves)
+    def moves(self):
+        return self._call('GET', '/provisioner/moves')
+
+    def put_part(self, move_id, n, data, sha):
+        return self._call('PUT', f'/provisioner/moves/{urllib.parse.quote(str(move_id))}/parts/{int(n)}', raw=data,
+                          headers={'X-Part-Sha256': sha})
+
+    def move_complete(self, move_id, body):
+        return self._call('POST', f'/provisioner/moves/{urllib.parse.quote(str(move_id))}/complete', body)
+
+    def move_failed(self, move_id, detail):
+        return self._call('POST', f'/provisioner/moves/{urllib.parse.quote(str(move_id))}/failed', {'detail': detail})
 
     def computer(self, plugin_version):
         """Tells Planou which plugin version runs on this computer (PLN0193: the Time screen shows it)."""
@@ -993,6 +1017,7 @@ class Provisioner:
     def __init__(self, cfg, api):
         self.cfg, self.api = cfg, api
         self.state_file = prov_dir('data', 'state.json')
+        self.moving = set()                 # instances in a hosted move (PLN1386, move_origin.py)
         self.state = read_json(self.state_file, {})
         if not isinstance(self.state, dict): self.state = {}
 
@@ -1080,6 +1105,7 @@ class Provisioner:
 
     def pass_once(self):
         body = self.api.agents_body()       # a network error or a 401/403 leaves here: nothing below runs
+        self.moves()                        # PLN1386: before the agents, so handle() knows who is moving
         listed = body.get('agents') if isinstance(body, dict) else None
         for a in listed if isinstance(listed, list) else []:
             if not isinstance(a, dict) or not a.get('agent_id'): continue
@@ -1095,6 +1121,18 @@ class Provisioner:
         self.departed(listed_ids(body))     # before the inventory: an archived instance is no longer on this machine
         self.inventory()
         self.save_state()
+
+    def moves(self):
+        """PLN1386: the hosted move from this computer (move_origin.py). Never stops a pass."""
+        try:
+            import move_origin
+            self.moving = move_origin.MoveOrigin(self, sys.modules[__name__]).run()
+        except Exception as e:              # a bug in the move never stops the provisioning of the others
+            log(f'aviso: mudancas: falha inesperada ({e.__class__.__name__}: {one_line(e, 120)})')
+            # who is moving comes from the records, never from a pass before (move_origin may be what failed to load)
+            recs = self.state.get('moves')
+            self.moving = {r.get('name') for r in recs.values() if isinstance(r, dict) and isinstance(r.get('name'), str)
+                           and r.get('phase') in ('exporting', 'retry', 'sent')} if isinstance(recs, dict) else set()
 
     # ------------------------------------------------------------ employees that left this computer (PLN0205)
 
@@ -1284,6 +1322,7 @@ class Provisioner:
         if status == 'paused':
             set_agent_entry(self.cfg['agents_file'], name, True)
             return self.report(a, 'terminal_open', None if a.get('mode') == 'live' else TEST_MODE)
+        if name in self.moving: return              # PLN1386: its runner stays stopped while the package goes
         if status in ('terminal_open', 'runner_up') and self.after_reboot(a, status): return
         if status == 'terminal_open':
             return self.report(a, 'runner_up') if runner_alive(name) else self.no_session(a)

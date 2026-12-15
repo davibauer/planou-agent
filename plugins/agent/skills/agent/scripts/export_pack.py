@@ -4,6 +4,7 @@ another computer"). The restore is export_restore.py. Planou is not told here (t
 deliveries 4 to 6): this is local only.
 
   agent.py <inst> --export [--out <folder>] [--passphrase-file <file>] [--sem-passagem]
+  agent.py <inst> --export --to-key <public key> --upload <move id> [--sem-passagem]   (the hosted move: export_upload.py)
 
 In order, and nothing written before the checks pass:
   1. checks: the passphrase file (600 or 400, folder 700, like the daily copy of Planou), gpg, the destination folder
@@ -397,6 +398,40 @@ def package(gpg, passfile, out_path, build):
     return pk
 
 
+def builder(raw, inventory, root_real, ws, mem, roots, creds, handoff, media, state, warn):
+    """What goes in the package, as build(packer): the same for the Drive and for the hosted move (export_upload.py)."""
+    def build(pk):
+        pk.add_path('instance', 'instance', root_real, skip={'cache', os.path.join('data', 'moved.json'), os.path.join('data', 'planou-moved.json')})
+        for label, arc, src, _orig in roots:
+            pk.add_path(label, arc, src, media=media if label == 'workspace' else None)
+        for k, c in enumerate(creds):
+            c['arc'] = f'creds/{k}'
+            real = inv.resolve(c['path'])
+            c['kind'] = 'dir' if os.path.isdir(real) else 'file'
+            pk.add_path('credentials', c['arc'], real)
+        state['repos'] = pack_repos(pk, inventory['desktop']['repos'], warn)
+        if pk.unreadable: warn.append(f'{pk.unreadable} arquivo(s) ou pasta(s) ilegíveis ficaram fora')
+        man = internal_manifest(raw, inventory, ws, mem, creds, state['repos'], pk.links, handoff, root_real)
+        pk.add_bytes('export/manifest.json', json.dumps(man, ensure_ascii=False, indent=1).encode())
+    return build
+
+
+def read_config():
+    try:
+        with open(inv.resolve(paths.CONFIG), encoding='utf-8') as f: raw = json.load(f)
+        if not isinstance(raw, dict): raise ValueError
+    except (OSError, ValueError):
+        raise Fail(5, f'{os.path.basename(paths.CONFIG)} ilegível: corrija antes de levar a instância')
+    return raw
+
+
+def check_instance():
+    if not inv.s_isfile(paths.CONFIG or ''):
+        insts = paths.instances()
+        raise Fail(1, f'instancia {paths.NAME} nao existe (sem config em {paths.ROOT}); instancias: '
+                      + (', '.join(insts) if insts else 'nenhuma'))
+
+
 def deliver(local, dest, name, manifest):
     """Into the destination as a hidden .tmp, read back with its sha256 checked, renamed; then the clear manifest."""
     sha, size = sha256(local), os.path.getsize(local)
@@ -443,10 +478,7 @@ def parse(rest):
 
 def export(opts):
     inv.probe_drives()                                   # before any path that may cross a link into a drive
-    if not inv.s_isfile(paths.CONFIG or ''):
-        insts = paths.instances()
-        raise Fail(1, f'instancia {paths.NAME} nao existe (sem config em {paths.ROOT}); instancias: '
-                      + (', '.join(insts) if insts else 'nenhuma'))
+    check_instance()
     passfile = opts['passfile'] or os.path.expanduser(PASS_DEFAULT)
     check_pass(passfile)
     if not shutil.which('gpg'): raise Fail(5, 'gpg não instalado (sudo apt install gnupg)')
@@ -463,11 +495,7 @@ def export(opts):
     handoff = handoff_state(opts['sem_passagem'])
     if not handoff['fresh']:
         warn.append('sem passagem nova (--sem-passagem): a sessão do outro computador começa sem o resumo do que estava em andamento')
-    try:
-        with open(inv.resolve(paths.CONFIG), encoding='utf-8') as f: raw = json.load(f)
-        if not isinstance(raw, dict): raise ValueError
-    except (OSError, ValueError):
-        raise Fail(5, f'{os.path.basename(paths.CONFIG)} ilegível: corrija antes de levar a instância')
+    raw = read_config()
     inventory = inv.inventory(raw)
     root_real, ws, mem, roots, creds = plan(raw, inventory, warn)
     stop_msg = stop_runner()
@@ -480,20 +508,7 @@ def export(opts):
         name = free_name(dest)
         local = os.path.join(work, name)
 
-        def build(pk):
-            pk.add_path('instance', 'instance', root_real, skip={'cache', os.path.join('data', 'moved.json'), os.path.join('data', 'planou-moved.json')})
-            for label, arc, src, _orig in roots:
-                pk.add_path(label, arc, src, media=media if label == 'workspace' else None)
-            for k, c in enumerate(creds):
-                c['arc'] = f'creds/{k}'
-                real = inv.resolve(c['path'])
-                c['kind'] = 'dir' if os.path.isdir(real) else 'file'
-                pk.add_path('credentials', c['arc'], real)
-            state['repos'] = pack_repos(pk, inventory['desktop']['repos'], warn)
-            if pk.unreadable: warn.append(f'{pk.unreadable} arquivo(s) ou pasta(s) ilegíveis ficaram fora')
-            man = internal_manifest(raw, inventory, ws, mem, creds, state['repos'], pk.links, handoff, root_real)
-            pk.add_bytes('export/manifest.json', json.dumps(man, ensure_ascii=False, indent=1).encode())
-
+        build = builder(raw, inventory, root_real, ws, mem, roots, creds, handoff, media, state, warn)
         pk = package(gpg, passfile, local, build)
         if media['files']:
             warn.append(f'mídia acima de 20 MB no workspace: {media["files"]} arq., {inv.human(media["bytes"])} (não foi; copie à mão se precisar)')
@@ -524,6 +539,9 @@ def export(opts):
 
 
 def cli(rest):
+    if '--upload' in rest or '--to-key' in rest:        # PLN1386: the hosted move, sent to Planou (export_upload.py)
+        import export_upload
+        return export_upload.cli(rest)
     try:
         return export(parse(rest))
     except Fail as e:

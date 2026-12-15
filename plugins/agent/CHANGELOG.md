@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.155.0 (2026-12-15)
+- Levar um funcionário pelo Planou, lado do computador de origem (PLN1386): quando a pessoa confirma o computador de destino na página do funcionário, o provisionador deste computador espera a passagem (até 5 min), para o runner e envia o funcionário ao Planou sozinho, sem Drive e sem senha. O pacote é o mesmo do `--export`, mas cifrado com uma chave sorteada na hora e selada para a chave do computador de destino: nem o Planou consegue abrir.
+- O envio vai em partes de 32 MB e continua de onde parou se a rede cair ou o serviço reiniciar, sem reenviar o que o Planou já tem. Nada vai em claro para o disco. Pacote acima de 2 GB não sai: a mudança falha com o aviso de mandar pelo Drive.
+- Se a mudança for cancelada, falhar ou vencer, o provisionador religa o funcionário aqui (a janela dele abre a sessão de novo com o runner), só quando foi o envio que parou o runner. Do começo do envio até o fim da mudança, o runner deste computador fica parado: se ele voltar no meio, o provisionador para de novo.
+- À mão: `agent.py <instância> --export --to-key <chave pública> --upload <id da mudança>`.
+
 ## 0.154.1 (2026-12-15)
 - Receber um funcionário pelo Planou: rodar o mesmo comando de novo depois que a mudança terminou bem (a resposta do Planou se perdeu no caminho, por exemplo) não fica mais pedindo para tentar de novo para sempre. Com a cópia restaurada neste computador, o comando diz que a mudança já terminou, apaga a chave e a credencial da mudança e sai com sucesso, sem pôr a cópia de lado; o "Para ligar" só aparece se o runner dela ainda não está ligado. Sem cópia aqui, ele avisa que a mudança já foi concluída em outro computador (saída 14) e não apaga nada que não tenha criado.
 - Uma mudança apagada no Planou (404 `move_not_found`) conta como fim e limpa a chave daqui; o 404 `not_found` genérico de um Planou sem as rotas da mudança guarda a chave e pede para rodar de novo.

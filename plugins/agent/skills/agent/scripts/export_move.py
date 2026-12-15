@@ -12,12 +12,13 @@
 
 libsodium comes from watch_core/vault.py (PyNaCl or the system's), as for the credential vault.
 """
-import base64, hashlib, os
+import base64, fcntl, hashlib, os, re
 
 from watch_core import vault
 
 KEY_BYTES = 32
 SEALED_BYTES = KEY_BYTES + 48        # crypto_box_SEALBYTES
+UUID_RE = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 
 # Planou's MoveWords.List (src/Planou.Api/Domain/MoveEntities.cs), in the same order: the page shows these.
 WORDS = (
@@ -110,3 +111,36 @@ def normalize_code(typed):
 def code_digest(base_url, code):
     """A local name for the code (the folder of a claim not answered yet); never the code itself."""
     return hashlib.sha256(f'{base_url}\n{normalize_code(code) or ""}'.encode()).hexdigest()[:24]
+
+
+def public_key_of(text):
+    """The 32 raw bytes of a public key in base64 (the destination's, as Planou lists it); None when it is not one."""
+    try: raw = base64.b64decode(str(text or '').strip(), validate=True)
+    except ValueError: return None
+    return raw if len(raw) == KEY_BYTES else None
+
+
+# The origin's upload (export_upload.py), as the provisioner sees it (move_origin.py): one folder per move under the
+# export's work folder, a lock held while the export runs and the result it leaves when it ends. Only ciphertext and the
+# sealed K live there (never K, never a clear file).
+
+def upload_base():
+    return os.path.join(os.path.expanduser(os.environ.get('XDG_CACHE_HOME') or '~/.cache'), 'agent-export')
+
+
+def upload_dir(move_id): return os.path.join(upload_base(), f'move-{move_id}')
+def upload_lock(move_id): return os.path.join(upload_base(), f'move-{move_id}.lock')
+def upload_result(move_id): return os.path.join(upload_base(), f'move-{move_id}.json')
+
+
+def upload_running(move_id):
+    """True while an export holds the move's lock (it is taken for the whole run and goes with the process)."""
+    try: fd = os.open(upload_lock(move_id), os.O_RDONLY)
+    except OSError: return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)

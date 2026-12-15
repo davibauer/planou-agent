@@ -43,6 +43,10 @@ Usage:
                                         the real export: stops the runner (runner.stopped), packs the instance, its
                                         credentials and its desktop into tar | gzip | gpg AES256 with the daily copy's
                                         passphrase, checks the sha256 at the destination (export_pack.py, PLN1214)
+  agent.py <instance> --export --to-key <public key> --upload <move id> [--sem-passagem]
+                                        the hosted move's origin: the same package encrypted with a K sealed for the
+                                        destination's key, sent to Planou in parts with the provisioner's credential,
+                                        taken up again where it stopped; the provisioner runs it (export_upload.py, PLN1386)
   agent.py <instance> --restore <file> --sem-planou [--passphrase-file <file>] [--cofre-chave-nova | --sem-cofre] [--bootstrap]
                                         brings an exported instance here: never writes over (departed/), swaps the
                                         HOME, clones the repositories with their changes, validates; never starts the

@@ -29,6 +29,7 @@ python3 $S/scripts/agent.py <instância> --public-repos  # os repositórios púb
 python3 $S/scripts/agent.py <instância> --export --dry [--json]  # inventário para levar a instância a outro computador: config e estado (segredos só por nome e tamanho), credenciais citadas no config e da máquina, o que precisa login de novo, workspace e memória (seguindo links), repositórios com mudanças sem commit e worktrees, VPN, caminhos presos a esta máquina e os programas e ambientes que o agente usa (comando, de onde vem e versão; venvs, SDK .NET, navegadores do Playwright); só lê
 python3 $S/scripts/agent.py <instância> --export [--out <pasta>] [--passphrase-file <arquivo>] [--sem-passagem]  # leva a instância para outro computador: exige a passagem data/handoff.md de menos de 4 h (ou --sem-passagem), para o runner e grava a marca runner.stopped, empacota a instância sem cache/, as credenciais de fora citadas no config e as da máquina, o workspace (sem mídia acima de 20 MB), a memória do Claude Code e os repositórios (remote, branch e commit, patch das mudanças sem commit e os commits sem push) em tar | gzip | gpg AES256 com a senha da cópia diária (~/.config/planou-backup/passphrase), sem arquivo em claro em disco; grava em /mnt/<drive do Google Drive>/My Drive/Planou-backup/agentes (ou --out, ou AGENT_EXPORT_DEST), confere o sha256, põe o manifesto em claro ao lado (sem valores) e anota data/moved.json; o Planou não é avisado
 python3 $S/scripts/agent.py <instância> --restore <arquivo> --sem-planou [--passphrase-file <arquivo>] [--cofre-chave-nova | --sem-cofre] [--bootstrap]  # no outro computador: pede a senha sem eco, decifra numa pasta 0700, manda a instância de mesmo nome para ~/.config/agent-provisioner/departed/, troca o HOME de origem pelo daqui, lista os caminhos /mnt que não existem aqui, clona os repositórios no commit e aplica as mudanças só em árvore limpa (senão deixa o patch ao lado), guarda o bloco planou em _planou_sem_planou, confere o cofre do Planou (a chave do cofre que veio no pacote contra a do Planou; quando ela não veio, não faz nem registra chave nenhuma e diz como seguir; chave nova só com `--cofre-chave-nova`, que derruba os acessos dados à antiga: seção Cofre de credenciais, "Outro computador"), roda --validate, grava e roda o `data/bootstrap.sh` (o que este computador já tem, o que falta e o comando de cada item; `--bootstrap` recria os venvs) e lista os logins; não liga o runner
+python3 $S/scripts/agent.py <instância> --export --to-key <chave pública> --upload <id da mudança> [--sem-passagem]  # no computador de origem da mudança pelo Planou (o provisionador roda sozinho): o mesmo pacote do --export, cifrado com uma K sorteada e selada para a chave do destino, enviado ao Planou em partes de 32 MB com a credencial do provisionador; o mesmo comando de novo continua da parte onde parou (ver Levar pelo Planou abaixo)
 PLANOU_JOIN_CODE=<código> python3 $S/scripts/agent.py [<instância>] --receive [--base-url URL] [--name NOME] [--bootstrap] [--cofre-chave-nova | --sem-cofre] [--aguardar-runner]  # no computador de destino da mudança pelo Planou (Levar para outro computador): par efêmero, 3 palavras, pedido com o código, download com Range e sha256, K aberta e o restore do --restore com ela, logins um por um; o mesmo comando de novo retoma (ver Levar pelo Planou abaixo); --receive --runner-ligado avisa o Planou que o runner subiu
 python3 $S/scripts/agent.py <instância> --brief [repo] [--role batch-release] [--model sonnet|default] [--files "<arquivos>"]  # o pedido ao worker, só com o que o papel permite
 python3 $S/scripts/team_agents.py list        # o time em ~/.config/team/agents.json (o que o `team` e o chief-of-staff leem)
@@ -80,6 +81,34 @@ são instalados por ele, só o comando aparece. O script pode rodar de novo e sa
 faltando não muda a saída do restore. Limites: programa citado só num comportamento do plugin aparece mesmo sem uso;
 script de `~/.local/bin` só é listado; biblioteca de build local (`+cu121`) entra pela versão pública; pacote de versão
 anterior não traz a lista.
+
+Levar pelo Planou, lado do computador de origem (PLN1386, entrega 2 da PLN1374; a API é a do Planou em
+`/v1/provisioner/moves`): quando a pessoa confirma "É este computador" na página do funcionário, o provisionador deste
+computador vê a mudança na lista, espera a passagem (`data/handoff.md` de menos de 4 h, até 5 min depois de confirmada;
+passou disso, segue com `--sem-passagem` e anota no log do provisionador, já que o Planou não tem passo que a origem
+escreva) e roda, em segundo plano e numa sessão própria, `agent.py <instância> --export --to-key <chave pública>
+--upload <mudança>`. Ele faz as mesmas conferências do `--export`, para o runner (marca `runner.stopped`) e monta o
+mesmo pacote (tar, gzip, gpg AES256), mas com a senha de uma K de 32 bytes sorteada na hora, entregue ao gpg por pipe
+(`--passphrase-fd`: a K nunca vai a disco nem a argumento) e selada para a chave do destino (`crypto_box_seal`). Só o
+pacote cifrado e a K selada ficam em `~/.cache/agent-export/move-<mudança>` (pasta 0700, arquivo 0600); o pacote para de
+ser montado assim que passa do teto do Planou (`max_bytes`, 2 GB), e aí a mudança falha com "mande pelo Drive". Envia em
+partes de 32 MB (`PUT .../parts/<n>` com o sha256 de cada parte; a parte que o Planou já tem com o mesmo sha256 é
+pulada) e fecha com `complete` (partes, tamanho, sha256 do todo e a K selada); depois grava `data/moved.json` com o id
+da mudança e apaga a pasta. Endereço e credencial são os do provisionador (`~/.config/agent-provisioner`), então a
+origem no computador do Planou envia pelo endereço local. Uma mudança por vez; o envio que parou (rede, reinício do
+serviço) roda de novo e continua do pacote já cifrado, sem reenviar as partes aceitas; depois de 5 tentativas a mudança
+é dada como falha. O envio que parou por falta de passagem (saída 8) não conta tentativa, e o seguinte vai com
+`--sem-passagem` quando a espera de 5 min já passou. Se a pasta do envio se perde depois de o Planou aceitar partes, o
+envio seguinte monta um pacote novo; quando ele dá menos partes que o anterior, o Planou recusa as partes a mais e a
+mudança falha (peça de novo na página). Desde que o envio cria a pasta (o runner já está parado) até a mudança acabar,
+o runner fica parado: um runner religado no meio (à mão ou pela janela do funcionário) é parado de novo no passe
+seguinte, durante o empacotamento, o envio das partes, a espera entre tentativas e enquanto o pacote está no Planou.
+Se a mudança termina sem ir (cancelada na página, falhou ou venceu), o provisionador para o envio, apaga a pasta, tira a
+marca `runner.stopped` e o `data/moved.json` dessa mudança e, se o runner estava ligado e não está mais, avisa a janela
+do funcionário (`~/.config/team/<nome>.restart`): a sessão abre de novo e liga o runner. Só uma vez por mudança, e só
+se foi ele que parou o runner (um envio que acabou antes de parar o runner, como na saída 8, não mexe na janela). Saídas do `--upload`: 0 enviado; 2 uso ou chave que não é a da mudança; 3 Planou fora do ar (rode de
+novo); 5 pacote ou recusa do Planou (avisado ao Planou); 7 runner não parou; 8 sem passagem; 10 a mudança não espera
+mais o pacote; 11 acima do teto (avisado: mande pelo Drive); 12 outro envio da mesma mudança rodando.
 
 Levar pelo Planou, lado do computador de destino (PLN1381, entrega 3 da PLN1374; a API é a do Planou em `/v1/move`):
 `agent.py [<instância>] --receive` recebe o funcionário que a pessoa mandou em "Levar para outro computador", sem Drive e
