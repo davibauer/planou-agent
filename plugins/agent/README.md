@@ -29,6 +29,7 @@ python3 $S/scripts/agent.py <instância> --public-repos  # os repositórios púb
 python3 $S/scripts/agent.py <instância> --export --dry [--json]  # inventário para levar a instância a outro computador: config e estado (segredos só por nome e tamanho), credenciais citadas no config e da máquina, o que precisa login de novo, workspace e memória (seguindo links), repositórios com mudanças sem commit e worktrees, VPN, caminhos presos a esta máquina e os programas e ambientes que o agente usa (comando, de onde vem e versão; venvs, SDK .NET, navegadores do Playwright); só lê
 python3 $S/scripts/agent.py <instância> --export [--out <pasta>] [--passphrase-file <arquivo>] [--sem-passagem]  # leva a instância para outro computador: exige a passagem data/handoff.md de menos de 4 h (ou --sem-passagem), para o runner e grava a marca runner.stopped, empacota a instância sem cache/, as credenciais de fora citadas no config e as da máquina, o workspace (sem mídia acima de 20 MB), a memória do Claude Code e os repositórios (remote, branch e commit, patch das mudanças sem commit e os commits sem push) em tar | gzip | gpg AES256 com a senha da cópia diária (~/.config/planou-backup/passphrase), sem arquivo em claro em disco; grava em /mnt/<drive do Google Drive>/My Drive/Planou-backup/agentes (ou --out, ou AGENT_EXPORT_DEST), confere o sha256, põe o manifesto em claro ao lado (sem valores) e anota data/moved.json; o Planou não é avisado
 python3 $S/scripts/agent.py <instância> --restore <arquivo> --sem-planou [--passphrase-file <arquivo>] [--cofre-chave-nova | --sem-cofre] [--bootstrap]  # no outro computador: pede a senha sem eco, decifra numa pasta 0700, manda a instância de mesmo nome para ~/.config/agent-provisioner/departed/, troca o HOME de origem pelo daqui, lista os caminhos /mnt que não existem aqui, clona os repositórios no commit e aplica as mudanças só em árvore limpa (senão deixa o patch ao lado), guarda o bloco planou em _planou_sem_planou, confere o cofre do Planou (a chave do cofre que veio no pacote contra a do Planou; quando ela não veio, não faz nem registra chave nenhuma e diz como seguir; chave nova só com `--cofre-chave-nova`, que derruba os acessos dados à antiga: seção Cofre de credenciais, "Outro computador"), roda --validate, grava e roda o `data/bootstrap.sh` (o que este computador já tem, o que falta e o comando de cada item; `--bootstrap` recria os venvs) e lista os logins; não liga o runner
+PLANOU_JOIN_CODE=<código> python3 $S/scripts/agent.py [<instância>] --receive [--base-url URL] [--name NOME] [--bootstrap] [--cofre-chave-nova | --sem-cofre] [--aguardar-runner]  # no computador de destino da mudança pelo Planou (Levar para outro computador): par efêmero, 3 palavras, pedido com o código, download com Range e sha256, K aberta e o restore do --restore com ela, logins um por um; o mesmo comando de novo retoma (ver Levar pelo Planou abaixo); --receive --runner-ligado avisa o Planou que o runner subiu
 python3 $S/scripts/agent.py <instância> --brief [repo] [--role batch-release] [--model sonnet|default] [--files "<arquivos>"]  # o pedido ao worker, só com o que o papel permite
 python3 $S/scripts/team_agents.py list        # o time em ~/.config/team/agents.json (o que o `team` e o chief-of-staff leem)
 python3 $S/scripts/team_status.py [--json]    # o time numa tabela: sessão, runner, último tick, tokens e versão (o `team-status`)
@@ -79,6 +80,49 @@ são instalados por ele, só o comando aparece. O script pode rodar de novo e sa
 faltando não muda a saída do restore. Limites: programa citado só num comportamento do plugin aparece mesmo sem uso;
 script de `~/.local/bin` só é listado; biblioteca de build local (`+cu121`) entra pela versão pública; pacote de versão
 anterior não traz a lista.
+
+Levar pelo Planou, lado do computador de destino (PLN1381, entrega 3 da PLN1374; a API é a do Planou em `/v1/move`):
+`agent.py [<instância>] --receive` recebe o funcionário que a pessoa mandou em "Levar para outro computador", sem Drive e
+sem senha digitada. O código de uso único vem do ambiente (`PLANOU_JOIN_CODE` ou `PLANOU_MOVE_CODE`, tirados do ambiente
+assim que lidos) ou da entrada padrão (sem eco num terminal); nunca de argumento (é recusado) nem de log. Num script
+(o comando de entrada, `curl ... | sh`) o código vai sempre no ambiente: sem ele, a entrada padrão de um pipe é o
+próprio script, e uma linha dele seria lida como código. Sem `<instância>`, o nome vem do pacote. Antes de gastar o código ele confere o gpg, a libsodium (a do cofre) e o endereço do
+Planou (`--base-url` ou `PLANOU_BASE_URL`, padrão https://app.planou.com; http só na própria máquina). Gera um par X25519
+efêmero e guarda a chave privada em `~/.cache/agent-move/<mudança>` (pasta 0700, arquivos 0600) antes do pedido, mostra
+o hostname e as 3 palavras da chave pública (a página mostra as mesmas: só confirme lá se baterem), troca o código pela
+credencial da mudança (`POST /v1/move/claim`; palavras diferentes das daqui param tudo) e acompanha a mudança até a
+pessoa tocar "É este computador" e a origem enviar o pacote. Baixa o pacote com `Range` (download cortado continua de
+onde parou, na mesma execução e na próxima), confere tamanho e sha256 do arquivo inteiro antes de abrir, abre a K com
+`crypto_box_seal_open` e roda o mesmo restore do `--restore` com a senha da K entregue ao gpg por pipe (a K nunca vai a
+disco nem a argumento). Diferenças do `--restore`: o bloco `planou` fica no config (o funcionário é o mesmo no Planou),
+`data/restored.json` leva o id da mudança e os logins pessoais são pedidos um por um no terminal (Enter quando terminar,
+`p` para pular; sem terminal, todos ficam como falta). Conta os passos ao Planou (`downloaded`, `restored`, `logins`, com
+"1 de 3; falta login de X (comando)" no detalhe), apaga a chave privada e o pacote logo depois do restore e, no fim, a
+credencial e a pasta. Com `--aguardar-runner` só a credencial fica (0600) até `agent.py <instância> --receive
+--runner-ligado` avisar o Planou que o runner subiu (passo `runner`) e apagá-la; sem isso, o Planou encerra a mudança
+sozinho quando a credencial vence. O mesmo comando de novo retoma: com a credencial guardada não precisa do código; o
+pedido cuja resposta se perdeu segue com a mesma chave; `data/restored.json` (com o id da mudança, um resumo do código,
+nunca o código, e a lista dos logins) pula o restore e só avisa o Planou do que faltou; depois do fim, sai com 0 sem
+fazer nada. Só pacote recusado (sha256 ou gpg) ou K que não abre conta erro ao Planou (a mudança falha lá e a origem
+religa o runner); queda de rede, interrupção ou erro local ao abrir o pacote (disco cheio, saída 13) nunca. A chave e a
+credencial de um pacote recusado só saem depois que o Planou aceita o erro (200) ou que o fim é comprovado; sem isso sai
+só o pacote recusado, com saída 3, e o mesmo comando de novo baixa outra vez e avisa o Planou. Mudança que terminou na página (cancelada, falhou ou venceu)
+não deixa nada aqui: chave privada, credencial e pacote são apagados assim que o fim é comprovado (estado da mudança,
+404 com `not_found` do Planou (um 404 de proxy não conta), prazo da credencial, ou um 401 conferido pelo pedido com o código, que o Planou recusa com `invalid_code` numa
+mudança encerrada; um 401 sozinho pode ser outro comando neste computador que pegou credencial nova, e sem o código a
+pasta fica até o prazo da credencial acabar). O "Para ligar" só aparece depois de o Planou aceitar o passo `restored`
+(`move_told` no `data/restored.json`); a cópia restaurada de uma mudança que terminou antes disso vai para
+`~/.config/agent-provisioner/departed/<instância>-<data>-mudanca-encerrada`, inteira (segredos e dados ficam, como em
+toda cópia do `departed/`) e com `runner.stopped` (a origem religa o runner, e dois runners do mesmo funcionário nunca
+podem existir); o que o restore pôs fora da pasta da instância (workspace, repositórios, memória, credenciais do
+computador) fica onde está. Sem a pasta da mudança (o prazo da credencial acabou pelo relógio daqui), quem decide é o
+pedido com o código: `invalid_code` põe a cópia de lado; `code_used` (a mudança segue viva no Planou) deixa a cópia onde
+está, sem ligar o runner, e a saída diz o que conferir na página. Saídas: 0 ok; 2 uso; 3 Planou sem resposta, download
+cortado ou pacote recusado que o Planou ainda não soube (rode de novo); 4 sem código ou código inválido; 5 sem gpg ou libsodium; 6 código já usado por outro computador; 7 a
+mudança terminou na página (a cópia restaurada vai para departed/) ou a credencial parou de valer; 8 palavras diferentes; 9 o prazo acabou; 10 pacote recusado (e o Planou soube);
+11 runner da instância de mesmo nome ligado; 12 pacote de outra instância; 13 restore parado no meio ou erro local ao
+abrir o pacote, como disco cheio (chave, credencial e pacote ficam: rode de novo). O formato comum
+com a origem (par, K, K selada, senha da K, palavras) fica em `scripts/export_move.py`.
 
 Funcionário levado para outro computador (PLN1215, com o Planou da PLN1213): o heartbeat leva o `host` e o long poll de
 eventos manda `?host=` com o mesmo nome. Quando o Planou responde `moved` (`to_computer`, `at`), porque o funcionário saiu

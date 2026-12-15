@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.154.0 (2026-12-15)
+- Levar um funcionário pelo Planou, lado do computador de destino (PLN1381): `agent.py [<instância>] --receive`, com o código de uso único no ambiente (`PLANOU_JOIN_CODE`) ou na entrada padrão, nunca em argumento. Gera uma chave efêmera deste computador, mostra as 3 palavras que a página do funcionário também mostra, espera a pessoa confirmar "É este computador", baixa o pacote cifrado do Planou (com retomada de onde parou), confere o sha256 antes de abrir e restaura o funcionário como o `--restore`, mas sem senha digitada e com o Planou ligado no config.
+- No fim ele pede os logins pessoais um por um (Enter quando terminar, `p` para pular); os pulados aparecem na ficha como "falta login de X" com o comando. A chave privada, o pacote baixado e a credencial da mudança são apagados deste computador.
+- Rodar o mesmo comando de novo continua de onde parou (download cortado, resposta perdida do Planou, restore já feito). Pacote adulterado é recusado sem restaurar nada, e a mudança volta para o computador de origem. A chave e a credencial da mudança só são apagadas depois que o Planou registra a falha: com o Planou fora do ar, elas ficam e o mesmo comando de novo tenta outra vez. Disco cheio ao abrir o pacote, mesmo o que já estava cheio antes de o gpg começar, não derruba a mudança nem conta como pacote recusado: libere espaço e rode de novo.
+- Se a mudança for cancelada ou vencer na página no meio do caminho, nada fica neste computador: a chave, a credencial e o pacote baixado são apagados. Um 404 que não vem do Planou (de um proxy, por exemplo), na consulta ou no download, nunca conta como fim: o mesmo comando de novo continua. Se o funcionário já tinha sido restaurado aqui, a cópia vai para `departed/` com o runner travado, e a saída diz claramente que ela não deve ser ligada; o "Para ligar" só aparece depois que o Planou aceita o restore.
+
 ## 0.153.4 (2026-12-13)
 - O juiz de vagas do job-scout agora registra o lote (`judge.py --record`) antes de salvar a matriz de aderência (`matrix.py --save`): o `JUDGE.md`, o `BEHAVIOR.md` e a definição do `job-judge` dizem a ordem, e a recusa "nao anotada" do `matrix.py` aponta o que fazer.
 

@@ -50,6 +50,13 @@ Usage:
                                         environments the agent used (data/bootstrap.sh: what is here, what is missing
                                         and how to install); --bootstrap also makes the venvs again, never a system
                                         package (export_deps.py, PLN1234)
+  agent.py [<instance>] --receive [--base-url URL] [--name NAME] [--bootstrap] [--cofre-chave-nova | --sem-cofre] [--aguardar-runner]
+                                        the destination of the hosted move ("Levar para outro computador", PLN1381):
+                                        the code from PLANOU_JOIN_CODE or stdin (never an argument), an ephemeral
+                                        X25519 pair, the 3 words, the claim, the download with Range, the sha256, K
+                                        opened and the --restore with it (never on disk), the steps told to Planou,
+                                        the logins one by one; the same command again goes on (export_receive.py);
+                                        --receive --runner-ligado tells Planou the runner is up
 
 Work-watch instances (behavior "work-watch", E3 of the one-plugin plan) get work-watch's tick as it was in watch.py: the
 same sources and hooks (sources/, hooks/), --pendente pN k=v, --backfill-links, --workspace, the fixed separator
@@ -669,6 +676,9 @@ def main(argv=None):
     global _INICIO
     _INICIO = time.monotonic()                   # also when a caller imports agent and runs main() later
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['--receive']:                  # PLN1381: the instance's name comes from the package
+        import export_receive
+        sys.exit(export_receive.cli(None, argv))
     if not argv or argv[0].startswith('-'):
         insts = paths.instances()
         print('uso: agent.py <instancia> [--dry] [--json] [--so FONTE] [--since 4h] [--validate] [--load] [--status] [--pending] ...')
@@ -681,6 +691,9 @@ def main(argv=None):
     if rest[:1] in (['--migrate'], ['--undo']):
         import migrate
         return migrate.cli(paths.NAME, rest)
+    if '--receive' in rest:                        # PLN1381: before load_config (the instance does not exist here yet)
+        import export_receive
+        sys.exit(export_receive.cli(paths.NAME, rest))
     if '--restore' in rest:                        # PLN1214: before load_config (the instance does not exist here yet)
         import export_restore
         sys.exit(export_restore.cli(rest))

@@ -9,7 +9,8 @@ In order:
   1. the passphrase, asked without echo (getpass, handed to gpg through a pipe: never in an argument nor on disk), or
      --passphrase-file (600 or 400, folder 700); an existing instance of the same name with its runner alive stops here;
   2. decrypts and untars into a 0700 folder (umask 077) under ~/.cache/agent-export; a wrong passphrase or a damaged
-     package ends with a clear error, the folder removed and nothing else written;
+     package ends with a clear error, the folder removed and nothing else written; a local error writing it (a full
+     disk) is exit 13, never a refused package;
   3. never writes over anything: an instance of the same name goes to ~/.config/agent-provisioner/departed/<inst>-<date>
      (the provisioner's folder for employees that left, PLN0205, with its team .session), an existing workspace to
      departed/<inst>-<date>-workspace; a credential or memory already here stays, the package's one goes beside it as
@@ -38,15 +39,17 @@ In order:
      dependency does not change the exit code.
 
 Exit: 0 ok; 2 usage; 4 passphrase file; 5 gpg; 10 wrong passphrase or damaged package; 11 runner of an existing
-instance alive; 12 package of another instance or format; 13 restore stopped halfway (the package is intact).
+instance alive; 12 package of another instance or format; 13 restore stopped halfway, or a local error opening the
+package such as a full disk (the package is intact).
 """
-import getpass, json, os, re, shlex, shutil, signal, subprocess, sys, tarfile, time, zlib
+import errno, getpass, json, os, re, shlex, shutil, signal, subprocess, sys, tarfile, threading, time, zlib
 from datetime import datetime
 
 import paths
 import export_inventory as inv
 import export_vault
 import export_deps
+import export_pack
 from export_pack import Fail, Gpg, check_pass, new_work, sha256, GIT_ENV, FORMAT
 
 ALLOWED = ('export', 'instance', 'workspace', 'memory', 'creds', 'repos')
@@ -78,22 +81,58 @@ def runner_alive(root):
 
 # ---------------------------------------------------------------- decrypt
 
+def local_fail(e, where):
+    """A local error writing here (a full disk, a folder without permission): exit 13, never a refused package."""
+    why = os.strerror(e.errno) if getattr(e, 'errno', None) else e.__class__.__name__
+    return Fail(13, f'não consegui gravar o pacote aberto neste computador ({why}, em {where}): '
+                    'libere espaço e rode de novo; o pacote continua intacto e nada foi gravado')
+
+
+DISK_FULL = re.compile(r'No space left on device|Disk quota exceeded', re.I)
+
+
+def no_space(*dirs):
+    """True when any of dirs has no free block left for this user (statvfs; a folder that cannot be asked is not)."""
+    for d in dirs:
+        try: v = os.statvfs(d)
+        except OSError: continue
+        if v.f_bavail == 0 or (v.f_files and v.f_favail == 0): return True
+    return False
+
+
 def decrypt(gpg, file, passfile, password, dest):
-    """gpg --decrypt | tar (streamed) into dest. Only regular files and folders under the known roots."""
+    """gpg --decrypt | tar (streamed) into dest. Only regular files and folders under the known roots. A refused or
+    damaged package is Fail 10; an error writing here (a full disk, a folder without permission) is Fail 13: the
+    package is not to blame and nothing is refused. gpg's stderr comes through a pipe (never a file here: a disk
+    already full would make a file of its own fail first), read in a thread so a long stderr never blocks gpg. A gpg
+    that stops with ENOSPC or EDQUOT in its stderr, or with an empty stderr while the disk of dest or of its home has
+    no free block (it could not even make its keybox), is the disk, not the package."""
     args = ['--passphrase-file', passfile] if passfile else None
     r = w = None
     if not args:
         r, w = os.pipe(); args = ['--passphrase-fd', str(r)]
-    errf = open(os.path.join(dest, '.gpg.err'), 'w+')
-    p = subprocess.Popen(gpg.cmd(*args, '--decrypt', file), stdout=subprocess.PIPE, stderr=errf,
-                         pass_fds=(r,) if r is not None else ())
+    env = {**os.environ, 'LC_ALL': 'C', 'LANGUAGE': 'C'}       # the messages below are matched in English
+    try:
+        p = subprocess.Popen(gpg.cmd(*args, '--decrypt', file), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             pass_fds=(r,) if r is not None else (), env=env)
+    except OSError as e:
+        for fd in (r, w):
+            if fd is not None: os.close(fd)
+        raise Fail(5, f'não consegui rodar o gpg ({e.__class__.__name__}: {e})') from None
+    errs = []
+    def drain():
+        try:
+            for chunk in iter(lambda: p.stderr.read(4096), b''):
+                if sum(map(len, errs)) < 1 << 16: errs.append(chunk)
+        except (OSError, ValueError): pass
+    t = threading.Thread(target=drain, daemon=True); t.start()
     if r is not None:
         os.close(r)
         try: os.write(w, password.encode() + b'\n')
         except OSError: pass
         os.close(w)
     kw = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}
-    err = None
+    err = write_err = None
     try:
         with tarfile.open(fileobj=p.stdout, mode='r|gz') as tf:
             for m in tf:
@@ -101,26 +140,44 @@ def decrypt(gpg, file, passfile, password, dest):
                 if (m.name.startswith('/') or '..' in parts or parts[0] not in ALLOWED
                         or not (m.isreg() or m.isdir())):
                     raise tarfile.TarError(f'membro inesperado no pacote: {m.name[:80]}')
-                tf.extract(m, dest, set_attrs=True, **kw)
+                try:
+                    tf.extract(m, dest, set_attrs=True, **kw)
+                except tarfile.TarError:
+                    raise
+                except OSError as e:                  # writing here, not reading the package
+                    write_err = e
+                    break
     except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
         err = e
     try:
         while p.stdout.read(1 << 16): pass
     except OSError: pass
     rc = p.wait()
-    errf.seek(0); gerr = errf.read(); errf.close()
+    t.join(30)
+    for f in (p.stdout, p.stderr):
+        try: f.close()
+        except OSError: pass
+    gerr = b''.join(errs).decode('utf-8', 'replace')
     if rc != 0:
+        if DISK_FULL.search(gerr):
+            m = DISK_FULL.search(gerr).group(0)
+            raise local_fail(OSError(errno.EDQUOT if 'quota' in m.lower() else errno.ENOSPC, m), os.path.dirname(dest))
         if re.search(r'bad session key|bad passphrase|decryption failed', gerr, re.I):
             raise Fail(10, 'senha errada: nada foi gravado')
+        if write_err: raise local_fail(write_err, os.path.dirname(dest))
+        if not gerr.strip() and no_space(dest, gpg.home):
+            raise local_fail(OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)), os.path.dirname(dest))
         raise Fail(10, f'não consegui decifrar o pacote (gpg saiu com {rc}): nada foi gravado')
+    if write_err: raise local_fail(write_err, os.path.dirname(dest))
     if err: raise Fail(10, f'pacote ilegível ({err.__class__.__name__}): nada foi gravado')
 
 
 # ---------------------------------------------------------------- the restore
 
 class Restore:
-    def __init__(self, name, man, staging, stamp):
+    def __init__(self, name, man, staging, stamp, sem_planou=True, move=None):
         self.name, self.man, self.st, self.stamp = name, man, staging, stamp
+        self.keep_planou_aside, self.move = sem_planou, move
         self.warn, self.absent, self.notes = [], [], []
         self.a_home, self.b_home = man['home'].rstrip('/') or '/', inv.home()
         self.b_root = os.path.join(paths.wc.agent_base(), name)
@@ -544,9 +601,13 @@ class Restore:
             self.notes.append('a passagem do export (data/handoff.md) vale como nova: aparece no --load')
         os.makedirs(os.path.join(self.b_root, 'data'), exist_ok=True)
         with open(os.path.join(self.b_root, 'data', 'restored.json'), 'w', encoding='utf-8') as f:
-            json.dump({'when': datetime.now().isoformat(timespec='seconds'), 'from_host': self.man.get('host'),
-                       'exported': self.man.get('created'), 'file': os.path.basename(file), 'sem_planou': True},
-                      f, ensure_ascii=False, indent=1)
+            done = {'when': datetime.now().isoformat(timespec='seconds'), 'from_host': self.man.get('host'),
+                    'exported': self.man.get('created'), 'file': os.path.basename(file), 'sem_planou': self.keep_planou_aside}
+            if self.move:                       # --receive (PLN1381): the same command again goes on from here
+                done.update(self.move)
+                done['logins'] = [{'what': e.get('what'), 'how': e.get('how')}
+                                  for e in self.man.get('login_again') or [] if isinstance(e, dict)]
+            json.dump(done, f, ensure_ascii=False, indent=1)
 
     def go(self, file):
         self.move_existing_instance()
@@ -562,7 +623,7 @@ class Restore:
         self.make_links()
         self.swap_texts()
         self.absent_in_config()
-        self.sem_planou()
+        if self.keep_planou_aside: self.sem_planou()
         self.finish(file)
 
 
@@ -653,37 +714,56 @@ def parse(rest):
     return opts
 
 
-def restore(opts):
-    name, file = paths.NAME, opts['file']
+def check_runner(name):
+    for r in {os.path.join(paths.wc.agent_base(), name), *([paths.ROOT] if paths.NAME == name else [])}:
+        pid = runner_alive(r)
+        if pid: raise Fail(11, f'a instância {name} já existe aqui com o runner ligado (pid {pid}); pare antes: '
+                               f'bash {os.path.join(paths.SCRIPTS, "runner.sh")} {name} stop')
+
+
+def restore(opts, password=None):
+    """The restore of a package. password: the passphrase already in memory (the hosted move, export_receive.py: the
+    passphrase of K, never on disk); otherwise --passphrase-file or the terminal. opts['name'] None: the instance's name
+    comes from the package (checked against the instance name rules). opts['move']: {move_id, move_code} written in
+    data/restored.json, with the package's list of logins. opts['logins'] False: the caller asks for the logins itself (one by one)."""
+    name, file = opts.get('name', paths.NAME), opts['file']
     inv.probe_drives()                          # the package may sit on a drive (the Drive): never hang on it
     if inv.resolve(file) is None: raise Fail(2, f'o disco do pacote não respondeu: {file}')
     if not inv.s_isfile(file): raise Fail(2, f'pacote não encontrado: {file}')
     if not shutil.which('gpg'): raise Fail(5, 'gpg não instalado (sudo apt install gnupg)')
-    for r in {os.path.join(paths.wc.agent_base(), name), paths.ROOT}:
-        pid = runner_alive(r)
-        if pid: raise Fail(11, f'a instância {name} já existe aqui com o runner ligado (pid {pid}); pare antes: '
-                               f'bash {os.path.join(paths.SCRIPTS, "runner.sh")} {name} stop')
-    password = None
-    if opts['passfile']: check_pass(opts['passfile'])
+    if name: check_runner(name)
+    if password is not None:
+        if not password: raise Fail(4, 'senha vazia')
+    elif opts['passfile']: check_pass(opts['passfile'])
     else:
         try: password = getpass.getpass('senha do pacote (a da cópia diária): ')
         except (EOFError, OSError): raise Fail(4, 'sem terminal para pedir a senha: use --passphrase-file <arquivo>')
         if not password: raise Fail(4, 'senha vazia')
     os.umask(0o077)
     stamp = datetime.now().strftime('%Y%m%d%H%M%S')
-    staging = new_work(f'restore-{name}.')
-    gpg = Gpg()
+    try: staging = new_work(f'restore-{name or "pacote"}.')
+    except OSError as e: raise local_fail(e, inv.show(export_pack.work_base())) from None
+    try: gpg = Gpg()
+    except OSError as e:
+        shutil.rmtree(staging, ignore_errors=True)     # its own empty folder, just made
+        raise local_fail(e, inv.show(export_pack.work_base())) from None
     try:
-        decrypt(gpg, file, opts['passfile'], password, staging)
+        decrypt(gpg, file, None if password is not None else opts['passfile'], password, staging)
         password = None
         try:
             with open(os.path.join(staging, 'export', 'manifest.json'), encoding='utf-8') as f: man = json.load(f)
         except (OSError, ValueError): raise Fail(12, 'pacote sem manifesto: não é um export do agent')
-        if man.get('kind') != 'agent-export' or man.get('format') != FORMAT:
-            raise Fail(12, f'formato do pacote desconhecido ({man.get("kind")} {man.get("format")})')
+        if not isinstance(man, dict) or man.get('kind') != 'agent-export' or man.get('format') != FORMAT:
+            raise Fail(12, f'formato do pacote desconhecido ({man.get("kind") if isinstance(man, dict) else None})')
+        if not name:
+            name = man.get('instance')
+            if not isinstance(name, str) or not paths.valid_name(name):
+                raise Fail(12, 'o pacote não traz um nome de instância válido')
+            paths.instance(name)
+            check_runner(name)
         if man.get('instance') != name:
             raise Fail(12, f'o pacote é da instância {man.get("instance")}, não de {name}')
-        rs = Restore(name, man, staging, stamp)
+        rs = Restore(name, man, staging, stamp, sem_planou=opts['sem_planou'], move=opts.get('move'))
         try: rs.go(file)
         except (OSError, shutil.Error, subprocess.SubprocessError) as e:
             raise Fail(13, f'restore incompleto ({e.__class__.__name__}: {e}); o pacote continua intacto: rode de novo '
@@ -707,19 +787,27 @@ def restore(opts):
     if rc: L.append(f'  (saiu com {rc}: corrija antes de ligar o runner)')
     L.append('')
     L += bootstrap_lines(rs, man, opts['bootstrap'])
-    L.append('')
-    L.append('-- precisa login de novo neste computador:')
-    for e in man.get('login_again') or []: L.append(f'  {e["what"]}: {e["how"]}')
-    L += ['', f'O runner NÃO foi ligado. Para ligar: abra a sessão do agente (team {name}) e carregue /agent {name}, '
-              f'que liga o runner; ou à mão: bash {os.path.join(paths.SCRIPTS, "runner.sh")} {name}',
-          f'Teste uma fonte antes: python3 {os.path.join(paths.SCRIPTS, "agent.py")} {name} --dry --so <fonte>']
-    print('\n'.join(L))
-    return 0
+    if opts.get('logins', True):
+        L.append('')
+        L.append('-- precisa login de novo neste computador:')
+        for e in man.get('login_again') or []: L.append(f'  {e["what"]}: {e["how"]}')
+    if not opts.get('move'):                    # --receive says it only once Planou took the restore (PLN1381)
+        L += [''] + start_lines(name)
+    print('\n'.join(L), flush=True)
+    return man
+
+
+def start_lines(name):
+    """How to turn the restored instance's runner on (never turned on by the restore itself)."""
+    return [f'O runner NÃO foi ligado. Para ligar: abra a sessão do agente (team {name}) e carregue /agent {name}, '
+            f'que liga o runner; ou à mão: bash {os.path.join(paths.SCRIPTS, "runner.sh")} {name}',
+            f'Teste uma fonte antes: python3 {os.path.join(paths.SCRIPTS, "agent.py")} {name} --dry --so <fonte>']
 
 
 def cli(rest):
     try:
-        return restore(parse(rest))
+        restore(parse(rest))
+        return 0
     except Fail as e:
         print(f'restore {paths.NAME}: {e}', file=sys.stderr)
         return e.code
