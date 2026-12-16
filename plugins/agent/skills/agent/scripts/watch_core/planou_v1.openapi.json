@@ -3875,6 +3875,56 @@
         }
       }
     },
+    "/v1/join/kind": {
+      "post": {
+        "tags": [
+          "provisioner"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "The code of the command (from the environment, never an argument)."
+                  },
+                  "host": {
+                    "type": "string",
+                    "description": "This computer's hostname: for a move code, the answer says whether it is the hostname of the computer the employee leaves.",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinKindV1"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Erro: {\"error\": {\"code\", \"message\", \"fields\"?}}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/join/status": {
       "post": {
         "tags": [
@@ -3888,6 +3938,16 @@
                 "properties": {
                   "code": {
                     "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "description": "This computer's hostname. Needed with a move code (/v1/provisioner/join): only the computer that received the employee takes it.",
+                    "nullable": true
+                  },
+                  "move_credential": {
+                    "type": "string",
+                    "description": "With a move code: the move's credential (pl_mv_..., the 0600 file agent.py --receive --aguardar-runner keeps), the proof that this computer claimed the move; without it a move code is an invalid code. Read from the file, never an argument.",
+                    "nullable": true
                   }
                 }
               }
@@ -4639,6 +4699,16 @@
                 "properties": {
                   "code": {
                     "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "description": "This computer's hostname. Needed with a move code (/v1/provisioner/join): only the computer that received the employee takes it.",
+                    "nullable": true
+                  },
+                  "move_credential": {
+                    "type": "string",
+                    "description": "With a move code: the move's credential (pl_mv_..., the 0600 file agent.py --receive --aguardar-runner keeps), the proof that this computer claimed the move; without it a move code is an invalid code. Read from the file, never an argument.",
+                    "nullable": true
                   }
                 }
               }
@@ -4918,6 +4988,11 @@
                   "host": {
                     "type": "string",
                     "description": "The computer's real hostname (socket.gethostname()), apart from name; optional.",
+                    "nullable": true
+                  },
+                  "move_credential": {
+                    "type": "string",
+                    "description": "Only with the code of a move (Levar para outro computador, PLN1387): the move's credential (pl_mv_...) and the host that claimed it prove the computer; without them the code is an invalid code. Ignored with any other code.",
                     "nullable": true
                   }
                 }
@@ -5744,6 +5819,7 @@
               "decision_answered",
               "draft_discarded",
               "draft_sent",
+              "move_requested",
               "notify_agent",
               "promise_answered",
               "rejected",
@@ -8479,6 +8555,58 @@
         "properties": {
           "code": {
             "type": "string"
+          },
+          "host": {
+            "type": "string",
+            "description": "This computer's hostname. Needed with a move code (/v1/provisioner/join): only the computer that received the employee takes it.",
+            "nullable": true
+          },
+          "move_credential": {
+            "type": "string",
+            "description": "With a move code: the move's credential (pl_mv_..., the 0600 file agent.py --receive --aguardar-runner keeps), the proof that this computer claimed the move; without it a move code is an invalid code. Read from the file, never an argument.",
+            "nullable": true
+          }
+        }
+      },
+      "JoinKindRequestV1": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code of the command (from the environment, never an argument)."
+          },
+          "host": {
+            "type": "string",
+            "description": "This computer's hostname: for a move code, the answer says whether it is the hostname of the computer the employee leaves.",
+            "nullable": true
+          }
+        }
+      },
+      "JoinKindV1": {
+        "required": [
+          "kind",
+          "name",
+          "same_host"
+        ],
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "join",
+              "move"
+            ],
+            "type": "string",
+            "description": "move: a live move, Levar para outro computador (agent.py --receive); join: any other code (Adicionar funcionário, /v1/join/step, which tells a wrong, used or expired code)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The employee of a move code: only while the move waits for its computer, or to the host that claimed it.",
+            "nullable": true
+          },
+          "same_host": {
+            "type": "boolean",
+            "description": "Move code, only while the move waits for its computer or to the host that claimed it: the host told is the one of the computer the employee leaves (null when either is unknown). Never the source's hostname itself.",
+            "nullable": true
           }
         }
       },
@@ -8994,6 +9122,35 @@
           }
         }
       },
+      "MoveRequestedEventPayload": {
+        "required": [
+          "move_id",
+          "host",
+          "computer",
+          "confirmed_at"
+        ],
+        "type": "object",
+        "properties": {
+          "move_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "host": {
+            "type": "string",
+            "description": "The destination's hostname, as its claim told it.",
+            "nullable": true
+          },
+          "computer": {
+            "type": "string",
+            "description": "The destination's name, as its claim told it.",
+            "nullable": true
+          },
+          "confirmed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "MoveStatusV1": {
         "required": [
           "move_id",
@@ -9212,6 +9369,11 @@
           "host": {
             "type": "string",
             "description": "The computer's real hostname (socket.gethostname()), apart from name; optional.",
+            "nullable": true
+          },
+          "move_credential": {
+            "type": "string",
+            "description": "Only with the code of a move (Levar para outro computador, PLN1387): the move's credential (pl_mv_...) and the host that claimed it prove the computer; without them the code is an invalid code. Ignored with any other code.",
             "nullable": true
           }
         }
@@ -13401,6 +13563,9 @@
     },
     "draft_sent": {
       "$ref": "#/components/schemas/AskAnsweredEventPayload"
+    },
+    "move_requested": {
+      "$ref": "#/components/schemas/MoveRequestedEventPayload"
     },
     "notify_agent": {
       "$ref": "#/components/schemas/AskAnsweredEventPayload"

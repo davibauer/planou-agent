@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.156.5 (2026-12-16)
+- O contrato da API do Planou usado pelo plugin foi atualizado para a versão atual do Planou.
+
 ## 0.156.4 (2026-12-16)
 - job-scout: a consulta diária das candidaturas em andamento no LinkedIn agora faz rodízio. Com mais de 30 em andamento, ela pegava sempre as mesmas 30 e as do fim nunca eram consultadas; agora começa pelas que nunca foram consultadas ou foram consultadas há mais tempo, e uma vaga cuja consulta falhou vai para o fim da fila em vez de prendê-la.
 - job-scout: a consulta das vagas em interessa (APLICADAS) também manda para o fim da fila a vaga que fez a rotina parar, e `scout.py --track` e `--applied` rodados à mão guardam o que já consultaram mesmo quando param com erro.
