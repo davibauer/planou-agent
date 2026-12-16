@@ -50,6 +50,16 @@ data/         lessons.md (`## dd/mm/yyyy · <agent>` sections), rules.md, record
 secrets/      notion.env (NOTION_TOKEN=... of an internal Notion integration shared with the Dailies page), 0600
 ```
 
+`planou.enabled` and `planou.base_url` are the computer's switch and address for every agent: the runner talks to Planou
+only with `enabled` true and reads the address only here. A computer that joins Planou on purpose gets both when
+missing (`watch_core/planou_on.py`): `provisioner.py pair` with the one-time code, the provisioner when it creates an
+employee the page asked for, and `agent.py --receive` (the move, with the move's address). An `enabled` already written,
+false included, is never changed. A loopback address already written (the origin's, brought by a restored package) is
+replaced by the caller's when that one is not loopback, and said; another address that is not loopback stays, with a
+warning naming both. A loopback address of the provisioner (the server's own port) is never copied nor replaces one.
+Loopback means "localhost" or a loopback IP, any case; an address that does not read is not loopback. In `--receive` the
+move's address is authoritative: it replaces any other one, as the restore of the move does.
+
 `notion.last_sections` keeps those sections at the bottom of the day page (a new section of any other code goes before
 them). A section configured with `speech=False` (tasks only, no spoken text and no "Yesterday") never creates the day
 page; it joins the page the other agents created.

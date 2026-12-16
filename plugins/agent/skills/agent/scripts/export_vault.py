@@ -13,7 +13,9 @@ restore_step(), after the instance is in place, never fails the restore:
      talked to wins instead: it is proven from this computer, while the package's is the origin's and may be a loopback
      one (the origin was Planou's own computer). It is written when this computer has none or another one (loopback or
      not), the old one named in the output, since every agent of this computer reads it; the vault check below uses it.
-     "planou.enabled" is never written (it is the computer's choice): without it the output says the runner stays off;
+     "planou.enabled" is never written here: `--receive` turns it on before the restore when missing (and writes the
+     address first, so this step finds it and says nothing; watch_core/planou_on.py, PLN1417); an "enabled" written
+     false stays, and the output says the runner stays off;
   2. path A, the key came: its fingerprint (local) is compared with the one Planou has, and the credentials the employee
      may use are listed by name. Same fingerprint = `cofre list` and `cofre run` work as before, nothing sealed again.
      Another fingerprint on Planou = the key changed after this package: reported, nothing changed here nor there;

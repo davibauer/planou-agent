@@ -129,7 +129,10 @@ Usage:
   provisioner.py pair [<code>] [--base-url URL]
                                       without <code>, read from a hidden prompt (terminal) or stdin (PLN0192);
                                       connect this computer: trades the code of Time > Computadores for the
-                                      credential (written 0600, never shown) and sets base_url in config.json
+                                      credential (written 0600, never shown) and sets base_url in config.json;
+                                      Planou on in the watch-core config when missing ("planou.enabled", and
+                                      "planou.base_url" unless the address is loopback), also when an employee is
+                                      created here (planou_on_lines, PLN1417)
 """
 import fcntl, hashlib, json, os, platform, re, shlex, socket, shutil, signal, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
@@ -1648,6 +1651,7 @@ class Provisioner:
         snapshot(self.cfg)
         set_agent_entry(self.cfg['agents_file'], name, True,
                         {'cwd': a.get('work_dir') or '~', 'skill': f'agent {name}', 'rotate': True})
+        for line in planou_on_lines(self.cfg['base_url']): log(f'{name}: {line}')
         self.state.pop(aid, None)
         self.report(a, 'terminal_open', None if a.get('mode') == 'live' else TEST_MODE)
 
@@ -2420,6 +2424,14 @@ def read_pair_code():
         return ''
 
 
+def planou_on_lines(base):
+    """This computer joined Planou on purpose (pair, or an employee the page asked for): "planou.enabled" and the address
+    in the watch-core config when missing (watch_core/planou_on.py, PLN1417), so the employee's runner talks to Planou.
+    The loopback address is the server's own provisioner port (127.0.0.1:5068), never the agents' /v1: not written."""
+    from watch_core import planou_on
+    return planou_on.ensure(None if planou_on.is_loopback(base) else base)
+
+
 def cmd_pair(argv):
     code, base = None, None
     rest = list(argv)
@@ -2480,6 +2492,7 @@ def cmd_pair(argv):
     shown = prefix if re.fullmatch(r'pl_pv_[A-Za-z0-9]{1,16}', prefix) else 'pl_pv_'
     print(f'computador "{clean_text(body.get("name") or name, 80)}" ({os_name}) conectado ao Planou.')
     print(f'credencial {shown}... gravada em {key_path} (0600); base_url: {base}')
+    for line in planou_on_lines(base): print(line)
     print('se o servico ja roda, reinicie para ler a credencial nova: systemctl --user restart agent-provisioner')
 
 

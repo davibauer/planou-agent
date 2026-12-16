@@ -126,7 +126,7 @@ onde parou, na mesma execução e na próxima), confere tamanho e sha256 do arqu
 disco nem a argumento). Diferenças do `--restore`: o bloco `planou` fica no config (o funcionário é o mesmo no Planou),
 o endereço do Planou que o runner usa (`planou.base_url` do watch-core deste computador) passa a ser o que o `--receive`
 usou, quando falta ou é outro (o do pacote é o da origem e pode ser local, `http://localhost:...`), com o antigo dito na
-saída e um aviso quando `planou.enabled` do watch-core não está ligado,
+saída; o `planou.enabled` do watch-core é ligado quando falta, e um `false` escrito fica, com aviso (PLN1417),
 `data/restored.json` leva o id da mudança e os logins pessoais são pedidos um por um no terminal (Enter quando terminar,
 `p` para pular; sem terminal, todos ficam como falta). Conta os passos ao Planou (`downloaded`, `restored`, `logins`, com
 "1 de 3; falta login de X (comando)" no detalhe), apaga a chave privada e o pacote logo depois do restore e, no fim, a
