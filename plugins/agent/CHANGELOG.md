@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.156.3 (2026-12-16)
+- job-scout: vaga removida do LinkedIn numa candidatura em andamento não derruba mais a rotina diária. Com 3 ou mais dessas vagas, a seção CANDIDATURAS falhava todo dia e as candidaturas seguintes nunca eram consultadas. Agora o 404 ou 410 confirmado na página pública vira o fechamento "removida", dito uma vez, a vaga não é consultada de novo e não conta como falha da fonte; falha de rede, 5xx e sessão vencida contam como antes.
+- job-scout: a falha da rotina de candidaturas sai como `CANDIDATURAS: nao consegui (...)`, e não mais como `APLICADAS`, e o aviso de vaga que falhou sozinha em `warnings.log` leva a hora do tick.
+
 ## 0.156.2 (2026-12-16)
 - Testes: os testes do runner rodados como a receita manda (`unshare -Urpf --mount-proc python3 -m unittest ...`) não falham mais em `test_cycle_heavy` (PLN1404). Ali o processo do teste era o PID 1 do namespace novo, e o runner, que procura a sessão entre os processos acima dele e para no PID 1 (o init num computador de verdade), não achava a sessão e gravava `woke.at` sem ela. Agora o ambiente de teste (`tools/testenv.py`, `leave_pid1`) se divide uma vez quando é o PID 1: os testes rodam como PID 2, e o processo de cima recolhe os órfãos e devolve o código de saída deles. Nada muda para quem usa o plugin, e a CI, que não roda como PID 1, coleta os mesmos testes do plugin.
 

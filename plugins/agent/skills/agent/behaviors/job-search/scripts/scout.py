@@ -910,8 +910,15 @@ def check_closed(s, now, budget=CLOSED_BUDGET_S, clock=None):
 # identity call (/voyager/api/me, linkedin_msgs.me): when it answers, the job is skipped with one line in
 # cache/planou/warnings.log; when it fails (an expired cookie fails there too), today's behavior stays. 401, 429, 999,
 # network and non-JSON answers never count as isolated.
-ISOLATED_HTTP = re.compile(r'^(?:Sessao recusada \((403)\)|HTTP (404|5\d\d) em )')
+# PLN1406: a 404/410 whose public page (the source of ENCERRADAS, no cookie) also says the job is gone is a removed job,
+# not a failure of the source: it does not count against ISOLATED_MAX nor go to warnings.log. In CANDIDATURAS it
+# becomes the closure 'removida' (said once) and the job is not checked again; in APLICADAS it is skipped (the public
+# sweep retires it from the funnel). Three removed applications used to end the routine every day, and the ones after
+# them were never checked. A 404 with the public page open still counts (the logged-in route may have changed).
+ISOLATED_HTTP = re.compile(r'^(?:Sessao recusada \((403)\)|HTTP (404|410|5\d\d) em )')
 ISOLATED_MAX = 2            # failures per run let through with the session confirmed; one more is not isolated
+REMOVED_HTTP = re.compile(r'^HTTP (404|410) em ')
+REMOVED = 'removed'         # _logged_in_application: the job no longer exists on LinkedIn
 WARNINGS_LOG = os.path.join(paths.CACHE_DIR, 'planou', 'warnings.log')
 
 
@@ -920,7 +927,7 @@ def warn(line, now=None):
     it does not wake the session."""
     try:
         os.makedirs(os.path.dirname(WARNINGS_LOG), exist_ok=True)
-        fileio.append_line(WARNINGS_LOG, f'{(now or datetime.now(timezone.utc)).isoformat(timespec="seconds")}\t{line}')
+        fileio.append_line(WARNINGS_LOG, f'{(now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")}\t{line}')
     except OSError:
         pass
 
@@ -928,11 +935,11 @@ def warn(line, now=None):
 class Isolated:
     """One run of the logged-in daily routines (APLICADAS and CANDIDATURAS share it): decides whether a failed call
     for one job is isolated. The identity call goes at most once per run, only after a failure."""
-    def __init__(self, label='APLICADAS'):
-        self.label, self.session, self.n = label, None, 0
+    def __init__(self, label='APLICADAS', now=None):
+        self.label, self.session, self.n, self.now = label, None, 0, now
 
     def tolerate(self, e, jid):
-        """True when the SystemExit `e` of the call for `jid` is a 403/404/5xx and /me answers (logged, the caller
+        """True when the SystemExit `e` of the call for `jid` is a 403/404/410/5xx and /me answers (logged, the caller
         skips the job). False keeps today's behavior: the caller raises `e`. Past ISOLATED_MAX failures with the
         session confirmed, raises a SystemExit that says so (the routine fails, without blaming the cookie)."""
         m = ISOLATED_HTTP.match(str(e.code))
@@ -947,15 +954,23 @@ class Isolated:
             raise SystemExit(f'{self.n} consultas de vaga falharam neste dia (a ultima: HTTP {code}) com a sessao do LinkedIn '
                              'valida (/me respondeu): nao e o cookie; a API interna pode ter mudado (ENDPOINTS do linkedin_msgs.py)')
         warn(f'{self.label}: consulta da vaga {jid} falhou (HTTP {code}) com a sessao do LinkedIn valida (/me respondeu); '
-             'so esta vaga ficou de fora hoje')
+             'so esta vaga ficou de fora hoje', self.now)
         return True
 
 
+def _removed(jid):
+    """True when the public page confirms the job is gone (404/410); any other answer or error is False."""
+    try: return lj.job_state(jid, attempts=CLOSED_ATTEMPTS, timeout=CLOSED_TIMEOUT_S) == 'removida'
+    except Exception: return False
+
+
 def _logged_in_application(jid, isolated):
-    """lj.logged_in_application with the isolated-failure rule: the dict, None without a session, or False for a job
-    whose call failed alone (already logged). Any other failure raises as before."""
+    """lj.logged_in_application with the isolated-failure rule: the dict, None without a session, REMOVED for a job
+    LinkedIn removed (404/410 confirmed by the public page; not a failure), or False for a job whose call failed alone
+    (already logged). Any other failure raises as before."""
     try: return lj.logged_in_application(jid)
     except SystemExit as e:
+        if REMOVED_HTTP.match(str(e.code)) and _removed(jid): return REMOVED
         if not isolated.tolerate(e, jid): raise
         return False
     finally: time.sleep(2)
@@ -968,7 +983,7 @@ def check_applied(s, now, limit=MAX_CHECK_APPLIED, isolated=None):
     """Jobs in 'interested' you already applied to via LinkedIn (applyingInfo.applied): move to 'applied' with the real
     date and the CV file you attached. Checks the oldest first and stores the date of the last check (also for a job
     whose call failed alone, so it goes to the end of the line)."""
-    isolated = isolated or Isolated('APLICADAS')
+    isolated = isolated or Isolated('APLICADAS', now)
     an = (s.get('jobs') or {}).get('tracked') or {}
     queue = sorted(((k, v) for k, v in an.items() if v.get('status') == 'interested' and str(k).isdigit()),
                    key=lambda kv: kv[1].get('applied_checked') or '')[:limit]
@@ -977,7 +992,7 @@ def check_applied(s, now, limit=MAX_CHECK_APPLIED, isolated=None):
         c = _logged_in_application(jid, isolated)
         if c is None: return ''
         v['applied_checked'] = today
-        if c is False: continue
+        if c is False or c == REMOVED: continue
         if not c['has_applied']: continue
         v['status'] = 'applied'; v['when'] = c['when'] or today
         v.setdefault('history', []).append({'when': c['when'] or today, 'status': 'applied'})
@@ -995,18 +1010,24 @@ ACTIVITY = {'VIEW': 'candidatura visualizada', 'VIEWED': 'candidatura visualizad
 
 def track_applications(s, now, limit=MAX_CHECK_APPLIED, isolated=None):
     """What LinkedIn shows after you applied (viewed, CV downloaded, job closed): only what is new since the
-    last check. Does not change the status by itself (viewing is not replying); the model proposes the next step."""
-    isolated = isolated or Isolated('CANDIDATURAS')
+    last check. Does not change the status by itself (viewing is not replying); the model proposes the next step.
+    A job LinkedIn removed gets the closure 'removida' once and is not checked again (PLN1406)."""
+    isolated = isolated or Isolated('CANDIDATURAS', now)
     an = (s.get('jobs') or {}).get('tracked') or {}
-    queue = [(k, v) for k, v in an.items() if v.get('status') in IN_PROGRESS and str(k).isdigit()][:limit]
+    queue = [(k, v) for k, v in an.items() if v.get('status') in IN_PROGRESS and str(k).isdigit()
+             and (v.get('closure') or {}).get('kind') != 'removida'][:limit]
     lines = []
     for jid, v in queue:
         c = _logged_in_application(jid, isolated)
         if c is None: return ''
         if c is False: continue
+        label = f'{v.get("title", "")} — {v.get("company", "")}'
+        if c == REMOVED:
+            v['closure'] = {'kind': 'removida', 'when': now.astimezone(BRT).strftime('%d/%m')}
+            lines.append(f'-- {label}: a vaga foi removida do LinkedIn (voce segue em "{schema.label(v["status"])}"; nao consulto mais)')
+            continue
         seen = set(v.get('activities_seen') or [])
         new = [a for a in c['activities'] if a['kind'] != 'APPLY' and f'{a["kind"]}|{a["text"]}' not in seen]
-        label = f'{v.get("title", "")} — {v.get("company", "")}'
         for a in new:
             lines.append(f'-- {label}: {ACTIVITY.get(a["kind"], a["kind"].lower())} ({a["text"]})')
             seen.add(f'{a["kind"]}|{a["text"]}')
@@ -1356,14 +1377,14 @@ def routines(s, now):
                 out.append(buf.getvalue().rstrip('\n'))
         if lj.LOGGED_IN_SOURCES and s.get('routine_applied') != today and (s.get('messages') or {}).get('me'):
             s['routine_applied'] = today
-            isolated = Isolated()          # one identity check and one failure budget for both (PLN1275)
+            isolated = Isolated(now=now)   # one identity check and one failure budget for both (PLN1275)
             try:
                 for fn, label in ((check_applied, 'APLICADAS'), (track_applications, 'CANDIDATURAS')):
                     isolated.label = label
                     txt = fn(s, now, isolated=isolated)
                     if txt: out.append(txt)
             except SystemExit as e:
-                out.append(f'APLICADAS: nao consegui ({e.code})')
+                out.append(f'{isolated.label}: nao consegui ({e.code})')
         if s.get('routine_shortlist') != today:
             s['routine_shortlist'] = today
             txt = shortlist(s, now)
