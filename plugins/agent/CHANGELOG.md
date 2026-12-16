@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.156.2 (2026-12-16)
+- Testes: os testes do runner rodados como a receita manda (`unshare -Urpf --mount-proc python3 -m unittest ...`) não falham mais em `test_cycle_heavy` (PLN1404). Ali o processo do teste era o PID 1 do namespace novo, e o runner, que procura a sessão entre os processos acima dele e para no PID 1 (o init num computador de verdade), não achava a sessão e gravava `woke.at` sem ela. Agora o ambiente de teste (`tools/testenv.py`, `leave_pid1`) se divide uma vez quando é o PID 1: os testes rodam como PID 2, e o processo de cima recolhe os órfãos e devolve o código de saída deles. Nada muda para quem usa o plugin, e a CI, que não roda como PID 1, coleta os mesmos testes do plugin.
+
 ## 0.156.1 (2026-12-16)
 - Testes: o teste do runner (`tests/test_agent_runner.py`) rodado sozinho pelo caminho não falha mais depois das 18h em dia útil (PLN1402). Sem o isolamento da suíte, o fechamento de lições (`== LICOES`) acordava o runner antes do primeiro long poll que o teste espera; agora o arquivo isola o ambiente como a suíte completa já fazia. A CI não era afetada e nada muda para quem usa o plugin.
 
