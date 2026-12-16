@@ -387,7 +387,16 @@ adotados pelo inventário: o provisionador informa o runner de cada um (de pé, 
 da tela, sem nunca criar, mudar a config ou apagar um deles. Funcionário criado por ele que saiu deste computador
 (mudou de computador ou foi para outro depois de uma revogação) tem o runner parado e a instância arquivada em
 `~/.config/agent-provisioner/departed/`, só numa resposta válida da lista do Planou. Adotado levado para outro
-computador tem só o runner parado, com a marca `runner.stopped` (PLN1215, ver o hook Stop acima). Instalar, ligar e a
+computador tem só o runner parado, com a marca `runner.stopped` (PLN1215, ver o hook Stop acima). Sessão parada
+(PLN1367): o runner deixa `cache/runner/woke.at` quando sai para a sessão relançá-lo (acordada ou ciclo) e o próximo
+runner apaga; passada 1 h (`stale_wake_s`) sem relançamento, no horário de trabalho do agente (`business_hours`, seg a
+sex, `tz_hours`), o provisionador abre um alerta alto com a chave do próprio agente, "sessão de <nome> parada desde
+HH:MM: abra de novo com planou-agent <nome>", e o retira quando o runner volta ou quando, depois do alerta, o agente é
+parado de propósito, desligado ou desiste por falta de memória. Religado, a sessão tem de novo 1 h para subir antes
+de qualquer alerta, contada do último passe que o viu parado; alerta respondido com Ciente não volta para a mesma
+acordada. Fica quieto com `runner.stopped`, `mem_desistiu`,
+agente desligado, ou sessão ainda aberta que escreveu no transcript nos últimos 10 min (`stale_busy_s`). Instalar,
+ligar e a
 configuração: [docs/provisioner.md](docs/provisioner.md). Sem pasta de trabalho (a tela pede só o papel), o config
 nasce com `repos` vazio e nenhum valor de exemplo: o agente descobre o repositório pelo `pr_url` da primeira tarefa,
 clona em `~/src/<nome>` e lê regras e ambiente de teste (`scripts/repo_discovery.py`, estado em `data/discovered.json`

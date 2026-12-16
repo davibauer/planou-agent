@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.156.0 (2026-12-16)
+- Sessão parada avisa no Planou (PLN1367): quando o runner acorda a sessão e ninguém o relança em 1 h (o Claude Code caiu ou a sessão travou), o provisionador local abre um alerta no horário de trabalho do agente (`business_hours`, seg a sex): "sessão de <agente> parada desde HH:MM: abra de novo com planou-agent <agente>". Um alerta por acordada; ele sai sozinho quando o runner volta, ou quando o agente é parado ou desligado depois do alerta. Religado, o agente tem de novo 1 h para a sessão subir antes de avisar, e um alerta já respondido com Ciente não volta. Runner parado de propósito, desligado ou que desistiu por falta de memória não gera aviso, e uma sessão aberta que ainda escreve no transcript está num turno longo, não parada.
+
 ## 0.155.1 (2026-12-15)
 - job-scout: um 403, 404 ou 5xx na consulta logada de uma vaga só, nas rotinas diárias `== APLICADAS` e `== CANDIDATURAS`, não vira mais aviso de sessão vencida (PLN1275). Antes de culpar o cookie, a rotina confere a sessão com a chamada leve de identidade do LinkedIn; se ela responde, aquela vaga fica de fora no dia, com uma linha em `warnings.log`, e as outras seguem. Com a identidade falhando também, o aviso de sessão recusada continua como antes. Mais de 2 falhas assim no mesmo dia saem como falha da rotina, dizendo que a sessão está válida e que a API pode ter mudado, sem pedir o cookie.
 

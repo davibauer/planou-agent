@@ -94,6 +94,14 @@ the destination's key, sends in parts, completes), one move at a time and taken 
 ends without going (cancelled, failed, expired) turns the runner back on (runner.stopped out, the window restarts the
 session); while the package is on Planou the runner stays stopped.
 
+A session that stopped (PLN1367): the runner wakes the session by ending and the session relaunches it; when Claude Code
+falls right then, nobody does and the agent stays silent. The runner leaves cache/runner/woke.at on the way out and its
+next start removes it. Every pass, an agent plugin instance turned on whose runner is down with a woke.at older than
+stale_wake_s (3600) gets, in its business hours (business_hours Mon to Fri, tz_hours), one high alert under its own key,
+"sessão de <name> parada desde HH:MM: abra de novo com planou-agent <name>", withdrawn when the runner is back or the
+agent is then stopped on purpose, turned off or left by the memory guard (Provisioner.stale_wake). Turned on again, the
+same hour counts from that moment before any alert; one answered with Ciente is not raised again for that wake.
+
 Secrets: the key is never printed, logged, passed as a process argument or put in an environment variable; it goes
 from the HTTP answer straight to the 0600 file. The provisioner's own credential (PLANOU_PROVISIONER_KEY=pl_pv_...) is
 read from ~/.config/agent-provisioner/secrets/planou.env, which must be 0600, and stays in memory. It comes from
@@ -105,7 +113,7 @@ is https, or http on loopback only; HTTP proxies are ignored (Planou refuses the
   ~/.config/agent-provisioner/
     config.json        optional: base_url, interval_s, template, agents_file, snapshot_cmd, runner, retry_s,
                        session_timeout_s, session_fallback ("off" or "tmux"), session_fallback_s, auto_update,
-                       update_every_s, releases_url
+                       update_every_s, releases_url, stale_wake_s, stale_busy_s (PLN1367)
     data/update.json   when the release was last read, the last update and why the git clone was skipped (auto_update)
     secrets/planou.env PLANOU_PROVISIONER_KEY=pl_pv_...   (0600)
     data/state.json    retry and terminal_open bookkeeping per agent id (never a key)
@@ -125,7 +133,7 @@ Usage:
 """
 import fcntl, hashlib, json, os, platform, re, shlex, socket, shutil, signal, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPTS)
@@ -155,7 +163,8 @@ PUBLIC_BASE_URL = 'https://app.planou.com/v1'
 DEFAULTS = {'base_url': 'http://127.0.0.1:5068/v1', 'interval_s': 30, 'retry_s': 600, 'template': None,
             'agents_file': '~/.config/team/agents.json', 'snapshot_cmd': 'config-snapshot', 'runner': None,
             'timeout_s': 15, 'session_timeout_s': 120, 'session_fallback': 'off', 'session_fallback_s': 60,
-            'auto_update': True, 'update_every_s': 1800, 'releases_url': 'https://github.com/davibauer/planou-agent/releases'}
+            'auto_update': True, 'update_every_s': 1800, 'releases_url': 'https://github.com/davibauer/planou-agent/releases',
+            'stale_wake_s': 3600, 'stale_busy_s': 600}
 BASE_BEHAVIOR = 'task-queue'
 DEV_BEHAVIOR = 'delegate-to-worker'
 DEFAULT_ROLES = [DEV_BEHAVIOR]
@@ -823,6 +832,91 @@ def boot_id():
         return None
 
 
+STALE_CODE = 'session_stale'
+
+
+def wake_mark(folder):
+    """(epoch, session pid, its start time) of cache/runner/woke.at (runner.sh marca_acordada: the runner left for the
+    session to relaunch it); None when there is none or it cannot be read."""
+    try:
+        with open(os.path.join(folder, 'woke.at')) as f: parts = f.read().split()
+        at, spid, sstart = int(parts[0]), int(parts[1]), int(parts[2])
+    except (OSError, ValueError, IndexError):
+        return None
+    return (at, spid, sstart) if at > 0 else None
+
+
+def session_alive(spid, sstart):
+    """The session process the runner watched is still up: True or False, by pid and start time (a recycled pid is
+    another process); None when the runner did not know it or this system has no /proc."""
+    if spid <= 0 or sstart <= 0 or not os.path.isdir('/proc/self'): return None
+    try:
+        with open(f'/proc/{spid}/stat') as f: st = f.read()
+    except OSError:
+        return False
+    fields = st.rsplit(') ', 1)[-1].split()        # from the state on, as runner.sh pstat
+    return len(fields) > 19 and fields[0] != 'Z' and fields[19] == str(sstart)
+
+
+def transcript_busy(root, at, now, window):
+    """The session wrote its transcript (cache/planou/transcript.path, the runner's pump) after the wake and within
+    `window` seconds: it is working on a long turn, not stopped (also when its process could not be checked)."""
+    try:
+        with open(os.path.join(root, 'cache', 'planou', 'transcript.path')) as f: path = f.read().strip()
+        m = os.path.getmtime(path) if path else 0
+    except OSError:
+        return False
+    return m > at and now - m < window
+
+
+def instance_hours(root):
+    """(tz_hours, business_hours) of the instance's config, with the config's defaults (-3, [8, 19])."""
+    tz, hours = -3.0, (8, 19)
+    for p in (os.path.join(root, 'config', 'config.json'), os.path.join(root, 'config.json')):
+        if not os.path.isfile(p): continue
+        try:
+            import schema
+            c = schema.load(p)
+            tz = float(c.get('tz_hours', tz))
+            bh = c.get('business_hours')
+            if isinstance(bh, (list, tuple)) and len(bh) == 2: hours = (float(bh[0]), float(bh[1]))
+        except Exception:
+            pass
+        break
+    return tz, hours
+
+
+def in_work_hours(now, tz, hours):
+    t = datetime.fromtimestamp(now, timezone(timedelta(hours=tz)))
+    return t.weekday() < 5 and hours[0] <= t.hour + t.minute / 60 < hours[1]
+
+
+def since_text(at, tz, now):
+    """HH:MM of the wake in the instance's time; DD/MM HH:MM when it was on another day."""
+    z = timezone(timedelta(hours=tz))
+    t, n = datetime.fromtimestamp(at, z), datetime.fromtimestamp(now, z)
+    return t.strftime('%H:%M') if t.date() == n.date() else t.strftime('%d/%m %H:%M')
+
+
+def stale_texts(name, at, alive_session, tz, now):
+    """Title and context of the alert: only the instance, times, the session state and the command (no source text)."""
+    since = since_text(at, tz, now)
+    run = session_cmd(name)[1]
+    title = f'sessão de {name} parada desde {since}: abra de novo com {run}'
+    mins = int((now - at) // 60)
+    if alive_session is False:
+        why = 'o Claude Code dessa sessão não está mais aberto (caiu ou foi fechado).'
+    elif alive_session:
+        why = (f'a sessão segue aberta, mas não relançou o runner em {mins} min e está parada (travada ou esperando '
+               'uma permissão). Veja a janela dela; se não responder, feche-a.')
+    else:
+        why = 'não deu para saber se a sessão do Claude Code ainda está aberta.'
+    context = (f'O runner de {name} acordou a sessão às {since} e ninguém o relançou desde então: {why} '
+               f'Para retomar, abra o funcionário de novo num terminal do computador com {run} '
+               f'(ou team {name}). O alerta sai sozinho quando o runner voltar.')
+    return title, context
+
+
 def session_cmd(name):
     """(argv to see the tmux session, the command that opens the employee's window) as text for the card."""
     return f'tmux -L {tmux_socket(name)} attach -t {name}', f'planou-agent {name}'
@@ -1203,7 +1297,7 @@ class Provisioner:
         m = self.machine()
         if m is None: return
         entries, agents = m
-        items, found = [], {}
+        items, found, live = [], {}, {}
         for a in agents[:MAX_INVENTORY]:
             name = a['name']
             if not NAME_RE.fullmatch(name) or name in found: continue
@@ -1217,9 +1311,11 @@ class Provisioner:
             if wd and len(wd) <= 300 and '..' not in wd.split('/'): item['work_dir'] = wd
             items.append(item)
             found[name] = (a, r)
+            live[name] = alive
         runners = self.state.get('runners') or {}
         for gone in [n for n in runners if n not in found]: runners.pop(gone)
         self.moved_away(found)
+        self.stale_wakes(found, live)
         try:
             answer = self.api.inventory(items)
         except ApiError as e:
@@ -1237,6 +1333,114 @@ class Provisioner:
                 log(f'{a["name"]}: o Planou recusou ({e})')
             except (OSError, subprocess.SubprocessError, ValueError) as e:
                 self.fail(a, f'falha local ({e.__class__.__name__})')
+
+    # ------------------------------------------------------------ a session that never relaunched its runner (PLN1367)
+
+    def stale_wakes(self, found, live, now=None):
+        """Each agent plugin instance of the machine through stale_wake; one that left the machine loses its record.
+        Never raises: this is a notice, the inventory goes on whatever happens here."""
+        for key in ('stale_wake', 'stale_quiet'):
+            told = self.state.get(key)
+            if isinstance(told, dict):
+                for gone in [n for n in told if n not in found]: told.pop(gone)
+        for name, (a, r) in found.items():
+            if not r or r.get('arg') != name: continue          # only the agent plugin's runner leaves woke.at
+            try:
+                self.stale_wake(name, os.path.dirname(r['pid']), live.get(name, False), a.get('enabled', False), now)
+            except Exception as e:
+                log(f'{name}: aviso de sessao parada nao conferido ({e.__class__.__name__})')
+
+    def stale_wake(self, name, folder, alive, on, now=None):
+        """PLN1367: the runner left for the session to relaunch it (a wake or a cycle: cache/runner/woke.at) and, for
+        stale_wake_s (an hour), nobody did: Claude Code fell (no Stop hook runs then) or the session stopped. Nobody
+        inside the session can tell, so this pass does, in the instance's business hours (business_hours, Mon to Fri, in
+        its tz_hours), with one high alert under the instance's own key: "sessão de <name> parada desde HH:MM" and the
+        command that opens it again. A live session that wrote its transcript in the last stale_busy_s is on a long turn,
+        not stopped: not yet. Never for a runner stopped on purpose (runner.stopped: a stop, a pause, a move) nor one that
+        gave up on the memory (mem_desistiu: its own alert said so), nor an instance turned off. One alert per wake (the
+        ref is the wake's time: a retry after a fall between the call and the saved state gets the same ask back). When
+        the runner is up again (or a newer wake replaced that one), the alert is withdrawn ("voltou"); so is one whose
+        agent was, after it, stopped on purpose, turned off or left by the memory guard ("parado"): nobody is expected
+        to open that session again. The record stays (code gone, `parado` counts the withdrawals) while that lasts, so
+        nothing is sent twice; turned on again with that same wake still unanswered by a runner, it alerts anew under a
+        ref of its own (Planou answers a known ref with the same ask, by then cancelled: nobody would see it), but only
+        stale_wake_s after the last pass that saw it quiet (state stale_quiet: the wake and that pass), so the session
+        turned on again has the same hour to come up as after a wake; this holds too for an agent quiet before any
+        alert. An alert already answered (Ciente: the withdrawal gets 409) is not counted as withdrawn and is never
+        raised again for that wake (`ciente`)."""
+        now = time.time() if now is None else now
+        told_all = self.state.setdefault('stale_wake', {})
+        told = told_all.get(name)
+        mark = wake_mark(folder)
+        quiet = not on or any(os.path.exists(os.path.join(folder, f)) for f in ('runner.stopped', 'mem_desistiu'))
+        quiet_all = self.state.get('stale_quiet') if isinstance(self.state.get('stale_quiet'), dict) else {}
+        if alive or not mark: quiet_all.pop(name, None)
+        elif quiet: self.state['stale_quiet'] = {**quiet_all, name: [mark[0], int(now)]}
+        again = 0
+        if told:
+            if alive or not mark or mark[0] != told.get('mark'):
+                if self.stale_withdraw(name, told, now, 'voltou'): told_all.pop(name, None)
+                return
+            if quiet:
+                if told.get('code'):
+                    done = self.stale_withdraw(name, told, now, 'parado')
+                    if done == 'answered': told.update(code=None, ciente=True)     # Ciente: never again for this wake
+                    elif done: told.update(code=None, parado=(told.get('parado') or 0) + 1)
+                return
+            again = told.get('parado') or 0
+            # told and still open, answered with Ciente, or never to be sent (refused)
+            if told.get('code') or told.get('ciente') or not again: return
+        if alive or quiet or not mark: return
+        at, spid, sstart = mark
+        q = quiet_all.get(name)
+        since = max(at, q[1]) if isinstance(q, list) and len(q) == 2 and q[0] == at else at
+        if now - since < self.cfg['stale_wake_s']: return       # an hour from the wake, or from being turned on again
+        root = instance_root(name)
+        tz, hours = instance_hours(root)
+        if not in_work_hours(now, tz, hours): return
+        alive_session = session_alive(spid, sstart)
+        if alive_session is not False and transcript_busy(root, at, now, self.cfg['stale_busy_s']): return
+        code = self.stale_alert(name, root, at, alive_session, tz, now, again)
+        if code is not None:
+            told_all[name] = {'mark': at, 'code': code or None, 'at': int(now), **({'parado': again} if code and again else {})}
+
+    def stale_alert(self, name, root, at, alive_session, tz, now, again=0):
+        """Raises the alert. The ask code; '' when it will never go (no Planou for this instance, or Planou refused it);
+        None when it is worth trying again on the next pass (network, 5xx, 429)."""
+        from watch_core import planou as pl
+        try:
+            pl.configure_agent(name, root)
+            if not pl.active(): return ''
+            title, context = stale_texts(name, at, alive_session, tz, now)
+            res = pl.raise_alert(title, STALE_CODE, 'high', context, None, f'sessao-parada:{at}' + (f':{again}' if again else ''))
+            code = str((res or {}).get('code') or '')
+            log(f'{name}: sessao parada desde {since_text(at, tz, now)}; alerta {code or "(sem codigo)"} no Planou')
+            return code
+        except pl.PlanouError as e:
+            if e.status == 0 or e.status == 429 or e.status >= 500:
+                log(f'{name}: alerta de sessao parada fica para a proxima volta ({e.status} {e.code})')
+                return None
+            log(f'{name}: o Planou recusou o alerta de sessao parada ({e.status} {e.code})')
+            return ''
+
+    def stale_withdraw(self, name, told, now, reason='voltou'):
+        """The runner is back or a newer wake replaced the one told ("voltou"), or the agent is no longer expected back
+        ("parado": stopped on purpose, turned off, given up on the memory): withdraws the alert. True when there is
+        nothing more to do (withdrawn, gone, no Planou, or a day of failures); 'answered' when the person had already
+        answered it (Ciente: 409); False to try on the next pass."""
+        code = told.get('code')
+        if not code: return True
+        from watch_core import planou as pl
+        try:
+            pl.configure_agent(name, instance_root(name))
+            if pl.cancel_ask(code, reason):
+                why = 'a sessao voltou' if reason == 'voltou' else 'o agente foi parado ou desligado'
+                log(f'{name}: {why}; alerta {code} retirado')
+            return True
+        except pl.PlanouError as e:
+            if e.status == 409: return 'answered'                # the person clicked Ciente
+            if e.status in (401, 403, 404): return True          # gone, or a key that no longer opens it
+            return now - (told.get('at') or 0) > 86400
 
     def moved_away(self, found):
         """PLN1215: stops, once per move, the runner of an employee of this machine that Planou moved to another computer
@@ -1692,7 +1896,8 @@ def send_update_alert(title, severity, context, ref):
     a 401/403 tries the next one. True when Planou took it; False (tried again on the next round) when no instance can
     send or Planou did not answer. Never raises: a failure here must not stop the update nor the provisioner.
     configure_agent leaves watch_core.planou's global state (_S) on that agent; nothing else the provisioner uses
-    (self_update, rollout, team_agents) calls watch_core.planou today, so it contaminates nothing; keep it that way."""
+    (self_update, rollout, team_agents) calls watch_core.planou today, so it contaminates nothing; keep it that way: the
+    only other caller, the stale session alert (PLN1367), also calls configure_agent right before each call."""
     try:
         from watch_core import planou as pl
         try:

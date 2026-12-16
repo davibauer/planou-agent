@@ -330,6 +330,8 @@ alerta: só caminhos do repositório do plugin, versões e o nome do computador.
 | `session_timeout_s` | 120 | espera pelo runner depois do `terminal_open`; passou dela, o motivo vai para o cartão |
 | `session_fallback` | `off` | `tmux`: sem janela nem VS Code, sobe a sessão num tmux destacado (o caminho da PLN0296) |
 | `session_fallback_s` | 60 | espera por um terminal antes de subir a sessão pelo tmux |
+| `stale_wake_s` | 3600 | runner sem relançamento depois de uma acordada por este tempo, no horário de trabalho do agente: alerta "sessão de <nome> parada" (PLN1367); depois de religado, o mesmo tempo contado do religamento |
+| `stale_busy_s` | 600 | sessão ainda aberta que escreveu no transcript dentro deste tempo está num turno longo: sem alerta ainda |
 | `auto_update` | `true` | atualização sozinha da cópia do instalador (acima: o arquivo da Release, ou o clone git limpo na `main` por fast-forward até a tag); `false` desliga |
 | `update_every_s` | 1800 | intervalo entre duas leituras da versão publicada |
 | `releases_url` | `https://github.com/davibauer/planou-agent/releases` | de onde vem a versão publicada |

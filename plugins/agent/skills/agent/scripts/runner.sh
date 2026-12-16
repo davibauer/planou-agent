@@ -430,12 +430,14 @@ if [ -z "$ROLLOUT_LIVE" ]; then
   case "$RO" in
     STOP=*) echo "runner: $INST: ${RO#STOP=}"; exit 1;;
     # the stopped mark (PLN0383) goes here too: the pinned runner.sh may be a version that does not know it. Never
-    # before STOP=*: a runner the rollout refused stays down, and the Stop hook must not insist on it.
-    PIN=*) rm -f "$D/runner.stopped"; mem_anterior; RUNNER_LOCK_HELD=$$ ROLLOUT_LIVE=$(cd -P "$S/../../.." && pwd -P) exec bash "${RO#PIN=}/runner.sh" "$@";;
+    # before STOP=*: a runner the rollout refused stays down, and the Stop hook must not insist on it. woke.at (PLN1367)
+    # for the same reason: a pinned runner.sh from before the mark would leave an old one there, and an hour later every
+    # cycle of it would look like a session that never relaunched its runner.
+    PIN=*) rm -f "$D/runner.stopped" "$D/woke.at"; mem_anterior; RUNNER_LOCK_HELD=$$ ROLLOUT_LIVE=$(cd -P "$S/../../.." && pwd -P) exec bash "${RO#PIN=}/runner.sh" "$@";;
   esac
 fi
 mem_anterior
-echo $$ > "$D/runner.pid"; rm -f "$D/runner.stop" "$D/runner.stopped"
+echo $$ > "$D/runner.pid"; rm -f "$D/runner.stop" "$D/runner.stopped" "$D/woke.at"
 
 # volta leve so' com o Planou configurado, live e com chave (conferido sem rede)
 planou=0; PL active >/dev/null 2>&1 && planou=1
@@ -584,6 +586,13 @@ quietas() {   # $1 = file: the lines of it that wait (what acao leaves out, minu
   sem_acordar "$1"
 }
 
+# PLN1367: the runner leaves for the session to relaunch it (a wake, a cycle). If Claude Code fell meanwhile nobody
+# relaunches it and nobody inside the session can tell: woke.at (epoch, session pid and its start time) is what the
+# provisioner reads from outside, an hour later, to raise "sessao de <instance> parada". Written before runner.pid goes,
+# so there is never a moment with neither; the next start of the runner removes it.
+marca_acordada() {
+  printf '%s %s %s\n' "$(date +%s)" "${SPID:-0}" "${SSTART:-0}" > "$D/woke.at.$$" && mv -f "$D/woke.at.$$" "$D/woke.at"
+}
 acorda() {   # $1 = exit code para o tick.out; o conteudo ja esta em tick.tmp
   local solto=   # the grouped blocks (PLN0247) go first, as content; the buffer goes only after tick.out was written
   [ -s "$ROOT/data/retido.json" ] && timeout "$(ate_hard 60)" python3 "$S/wake.py" release --root "$ROOT" > "$D/retido.out" 2>> "$D/avisos.log" && solto=1
@@ -597,6 +606,7 @@ acorda() {   # $1 = exit code para o tick.out; o conteudo ja esta em tick.tmp
     grep -q '^== PLANOU (' "$D/tick.out" && PL cursor-commit >/dev/null 2>&1
     PL heartbeat woke --next-heavy "$prox" >/dev/null 2>&1
   fi
+  marca_acordada
   rm -f "$D/runner.pid"
   cat "$D/tick.out"
   # a mensagem do usuario (e a tarefa da fila, o comentario com @) so' e' confirmada ao Planou depois de impressa para a sessao
@@ -713,6 +723,7 @@ cycle_out() {   # no Planou call: nothing was delivered, nothing to acknowledge;
   echo "$prox" > "$D/next_heavy"
   printf '%s\t%s\t%s\t%s\n' "$(date +%FT%T)" ciclo 0 "$(cycle_elapsed)" >> "$D/metricas.tsv"
   { echo '== RUNNER CICLO (relancar sem tratar)'; echo "EXIT=0 $(date +%H:%M)"; } > "$D/tick.out"
+  marca_acordada
   [ "$(cat "$D/runner.pid" 2>/dev/null)" = "$$" ] && rm -f "$D/runner.pid"
   echo '== RUNNER CICLO (relancar sem tratar)'
   exit 0
