@@ -24,7 +24,10 @@ In order (export_move.py has the format shared with the origin):
      this run and in the next one), checks the size and the SHA-256 of the whole file before opening anything;
   6. opens K (crypto_box_seal_open of the sealed_key) and runs the restore of `--restore` (export_restore.py) with the
      passphrase of K handed to gpg through a pipe: K is never on disk nor in an argument. The "planou" block of the
-     config stays (the employee is the same one on Planou); data/restored.json gets the move id;
+     config stays (the employee is the same one on Planou); data/restored.json gets the move id. The runner reads
+     Planou's address from "planou.base_url" of this computer's watch-core config, and the package brings the origin's,
+     which may be a loopback one: the restore writes the address this command talked to there instead, when it is
+     missing or another one, and says what it was (PLN1416, export_vault.base_url);
   7. tells Planou each step (POST /v1/move/<id>/step: downloaded, restored, logins) and deletes the private key and the
      package as soon as the restore is done. Only once Planou took the step restored does it say how to turn the runner
      on (data/restored.json gets move_told);
@@ -1015,7 +1018,8 @@ def place(api, st, status, name, opts):
                'a chave do pacote não abre com a chave deste computador')
     post_quiet(api, st, 'restored', 'running')
     ropts = {'file': pkg, 'passfile': None, 'sem_planou': False, 'vault': opts['vault'], 'bootstrap': opts['bootstrap'],
-             'name': name, 'move': {'move_id': st.move_id, 'move_code': st.info.get('code_digest')}, 'logins': False}
+             'name': name, 'move': {'move_id': st.move_id, 'move_code': st.info.get('code_digest')}, 'logins': False,
+             'base_url': api.base}
     try:
         man = export_restore.restore(ropts, password=mv.passphrase(key))
     except Fail as e:

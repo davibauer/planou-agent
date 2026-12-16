@@ -9,7 +9,11 @@ daily copy, never in clear outside it. What did not travel before this: Planou's
 restore_step(), after the instance is in place, never fails the restore:
   0. secrets/ back to 0700 and every file in it to 0600, whatever the package said;
   1. "planou.base_url" written to the watch-core config of this computer when it has none (nothing else: Planou stays
-     off for the runner under --sem-planou; only `cofre` uses it);
+     off for the runner under --sem-planou; only `cofre` uses it). Under `--receive` (PLN1416) the address that command
+     talked to wins instead: it is proven from this computer, while the package's is the origin's and may be a loopback
+     one (the origin was Planou's own computer). It is written when this computer has none or another one (loopback or
+     not), the old one named in the output, since every agent of this computer reads it; the vault check below uses it.
+     "planou.enabled" is never written (it is the computer's choice): without it the output says the runner stays off;
   2. path A, the key came: its fingerprint (local) is compared with the one Planou has, and the credentials the employee
      may use are listed by name. Same fingerprint = `cofre list` and `cofre run` work as before, nothing sealed again.
      Another fingerprint on Planou = the key changed after this package: reported, nothing changed here nor there;
@@ -28,13 +32,14 @@ restore_step(), after the instance is in place, never fails the restore:
 
 Never prints, logs or hashes the key file or a value: names and fingerprints only.
 """
-import json, os, re, socket, stat
+import json, os, re, socket, stat, urllib.parse
 
 import paths
 from watch_core import vault, vault_rekey
 
 wc = paths.wc
 URL_RE = re.compile(r'https?://[^\s"\'<>]{1,300}')
+LOOPBACK = {'127.0.0.1', 'localhost', '::1'}
 
 
 def manifest():
@@ -78,12 +83,17 @@ def agent_key(root):
     return None
 
 
-def base_url(man):
-    """(Planou's address for this computer, a note when it was written from the package)."""
-    have = wc.get('planou.base_url')
-    if have: return have, None
-    url = ((man.get('vault') or {}).get('base_url') or '').strip() if isinstance(man.get('vault'), dict) else ''
-    if not URL_RE.fullmatch(url): return None, None
+def loopback(url):
+    try: return urllib.parse.urlsplit(url).hostname in LOOPBACK
+    except ValueError: return False
+
+
+def same(a, b):
+    return isinstance(a, str) and isinstance(b, str) and a.strip().rstrip('/') == b.strip().rstrip('/')
+
+
+def _write(url):
+    """Writes "planou.base_url" in this computer's watch-core config. None, or the line saying why it was not written."""
     p = wc.path('CONFIG')
     cfg = {}
     if os.path.lexists(p):
@@ -91,7 +101,7 @@ def base_url(man):
             with open(p, encoding='utf-8') as f: cfg = json.load(f)
         except (OSError, ValueError): cfg = None
         if not isinstance(cfg, dict) or not isinstance(cfg.get('planou', {}), dict):
-            return url, f'{p} ilegível: o endereço do Planou ({url}) não foi gravado; o `cofre` precisa de "planou.base_url" nele'
+            return f'{p} ilegível: o endereço do Planou ({url}) não foi gravado; o `cofre` precisa de "planou.base_url" nele'
     cfg.setdefault('planou', {})['base_url'] = url
     os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
     tmp = f'{p}.restore-{os.getpid()}'
@@ -99,7 +109,30 @@ def base_url(man):
     with os.fdopen(fd, 'w', encoding='utf-8') as f: json.dump(cfg, f, ensure_ascii=False, indent=2); f.write('\n')
     os.replace(tmp, p)
     wc._cache = None
-    return url, f'endereço do Planou do pacote ({url}) gravado em "planou.base_url" do watch-core deste computador (só o `cofre` usa; o Planou segue desligado para o runner)'
+    return None
+
+
+def base_url(man, base=None):
+    """(Planou's address for this computer, a note when it was written or could not be). `base`: the address `--receive`
+    talked to (normalized, with /v1); None for `--restore`, where only an empty place takes the package's."""
+    have = wc.get('planou.base_url')
+    vb = man.get('vault') if isinstance(man.get('vault'), dict) else {}
+    pkg = (vb.get('base_url') or '').strip() if isinstance(vb.get('base_url'), str) else ''
+    if base:
+        if same(have, base): return have, None
+        why = _write(base)
+        if why: return base, why.replace('o `cofre` precisa', 'o runner e o `cofre` precisam')
+        if not (isinstance(have, str) and have.strip()):
+            return base, (f'endereço do Planou desta mudança ({base}) gravado em "planou.base_url" do watch-core deste '
+                          'computador' + (f'; o do pacote ({pkg}) é o do computador de origem' if pkg and not same(pkg, base) else ''))
+        return base, (f'endereço do Planou trocado em "planou.base_url" do watch-core deste computador: era {have}'
+                      + (' (endereço local)' if loopback(have) else '') + f', agora {base} (o desta mudança); vale para '
+                      'todos os agentes deste computador')
+    if have: return have, None
+    if not URL_RE.fullmatch(pkg): return None, None
+    why = _write(pkg)
+    if why: return pkg, why
+    return pkg, f'endereço do Planou do pacote ({pkg}) gravado em "planou.base_url" do watch-core deste computador (só o `cofre` usa; o Planou segue desligado para o runner)'
 
 
 def _marker(root, fingerprint):
@@ -218,16 +251,19 @@ def _new_key(name, root, client, L, set_aside, why):
     _marker(root, res['local_fingerprint'])
 
 
-def restore_step(name, root, man, mode='auto', set_aside=None):
+def restore_step(name, root, man, mode='auto', set_aside=None, base=None):
     """The lines of the restore's report about the vault. mode: 'auto' (the key that came is checked; none came: nothing
     made nor registered), 'new' (--cofre-chave-nova: a new pair, the only way to one) or 'off' (no call to Planou).
-    set_aside(path) moves the package's key out and returns where it went."""
+    set_aside(path) moves the package's key out and returns where it went. base: the address `--receive` talked to."""
     L = ['-- cofre do Planou:']
     try:
         n = secure(root)
         if n: L.append(f'  permissões de secrets/ corrigidas ({n}): pasta 0700, arquivos 0600')
-        url, note = base_url(man)
+        url, note = base_url(man, base)
         if note: L.append(f'  {note}')
+        if base and wc.get('planou.enabled') is not True:
+            L.append('  aviso: "planou.enabled" não está ligado no watch-core deste computador: o runner não fala com o '
+                     f'Planou até ele ser true em {wc.path("CONFIG")}')
         has_key = os.path.isfile(vault.key_path(root))
         if mode == 'off':
             L.append('  --sem-cofre: nada conferido nem mudado no Planou; a chave do cofre '

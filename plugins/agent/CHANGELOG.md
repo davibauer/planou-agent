@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.1 (2026-12-16)
+- Mudança de computador pelo Planou (`agent.py --receive`): o funcionário recebido passa a falar com o Planou com que a mudança falou. Antes, o endereço do Planou deste computador (`planou.base_url` do watch-core) ficava o do computador de origem, que pode ser local (`http://localhost:...` quando a origem é o próprio servidor do Planou), ou o que este computador já tinha, e o runner falava com o Planou errado ou com nenhum. Agora o restore grava o endereço da mudança quando falta ou é outro, diz na saída qual era o antigo (ele vale para todos os agentes do computador) e avisa quando `planou.enabled` do watch-core não está ligado. A conferência do cofre no restore também usa esse endereço. O `--restore` à mão (cópia diária) segue como antes.
+
 ## 0.157.0 (2026-12-16)
 - Mudança de computador pelo Planou: quando a pessoa confirma a mudança, o runner acorda a sessão com `-- MUDANCA PEDIDA <mudança> para <computador> (<host>)`. A sessão termina o passo em que está, não pega tarefa nova e escreve a passagem (`data/handoff.md`), que o provisionador leva no pacote. Antes a passagem nunca era escrita e a mudança sempre saía sem ela.
 - Enquanto a mudança está pedida, as linhas `-- FILA` vêm com `MUDANCA DE COMPUTADOR EM CURSO` e `fila started` de tarefa nova responde `ESPERE` (saída 7); o gancho `fila_parada` não cobra a tarefa parada. Se a mudança termina sem ir (cancelada, falhou ou venceu), o provisionador marca o fim e o tick seguinte traz `== MUDANCA ENCERRADA`: a fila volta a valer. No computador de destino, o mesmo pedido que volta do Planou depois da mudança não acorda a sessão nem segura a fila.

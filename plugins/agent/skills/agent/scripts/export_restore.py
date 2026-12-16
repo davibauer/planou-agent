@@ -26,7 +26,7 @@ In order:
      (<path>.export-<date>.patch / .bundle) with a warning, worktrees of a repository not restored included;
   6. --sem-planou: the "planou" block goes to "_planou_sem_planou" (the agent runs its sources without Planou);
      the vault of Planou (PLN1280, export_vault.py): secrets/ back to 0700/0600, Planou's address from the package when
-     this computer has none, and the vault key that came is checked against Planou's; when it did not come nothing is
+     this computer has none (under --receive, the address that command talked to: PLN1416), and the vault key that came is checked against Planou's; when it did not come nothing is
      made nor registered (the output says how to go on); only --cofre-chave-nova registers a new one, and the accesses
      that fell are listed, here and in an alert on Planou; --sem-cofre makes no call to Planou;
   7. touches data/handoff.md when the export had a fresh one (the --load cutoff of 36 h would hide it after a trip),
@@ -779,7 +779,8 @@ def restore(opts, password=None):
         L.append('caminho ausente (não existe neste computador; ajuste o config ou crie):')
         L += [f'  {a}' for a in rs.absent]
     L.append('')
-    L += export_vault.restore_step(name, rs.b_root, man, opts['vault'], lambda p: rs.departed(p, '-cofre.key'))
+    L += export_vault.restore_step(name, rs.b_root, man, opts['vault'], lambda p: rs.departed(p, '-cofre.key'),
+                                   base=opts.get('base_url'))
     L.append('')
     L.append(f'-- agent.py {name} --validate')
     rc, out = run(sys.executable, os.path.join(paths.SCRIPTS, 'agent.py'), name, '--validate', timeout=300)

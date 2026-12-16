@@ -124,6 +124,9 @@ pessoa tocar "É este computador" e a origem enviar o pacote. Baixa o pacote com
 onde parou, na mesma execução e na próxima), confere tamanho e sha256 do arquivo inteiro antes de abrir, abre a K com
 `crypto_box_seal_open` e roda o mesmo restore do `--restore` com a senha da K entregue ao gpg por pipe (a K nunca vai a
 disco nem a argumento). Diferenças do `--restore`: o bloco `planou` fica no config (o funcionário é o mesmo no Planou),
+o endereço do Planou que o runner usa (`planou.base_url` do watch-core deste computador) passa a ser o que o `--receive`
+usou, quando falta ou é outro (o do pacote é o da origem e pode ser local, `http://localhost:...`), com o antigo dito na
+saída e um aviso quando `planou.enabled` do watch-core não está ligado,
 `data/restored.json` leva o id da mudança e os logins pessoais são pedidos um por um no terminal (Enter quando terminar,
 `p` para pular; sem terminal, todos ficam como falta). Conta os passos ao Planou (`downloaded`, `restored`, `logins`, com
 "1 de 3; falta login de X (comando)" no detalhe), apaga a chave privada e o pacote logo depois do restore e, no fim, a
@@ -436,7 +439,7 @@ instalado no Python) ou a libsodium do sistema (`apt install libsodium23`, `brew
     diária do Planou (`state-backup.sh`, que leva `~/.config/agent/<instância>` com `secrets/`, cifrada do mesmo jeito).
     O `--restore` põe `secrets/` de volta em 0700 e os arquivos em 0600, grava o endereço do Planou do pacote em
     `planou.base_url` do watch-core quando o computador não tem um (só o `cofre` usa; o Planou segue desligado para o
-    runner com `--sem-planou`), compara a impressão digital da chave com a do Planou e lista as credenciais liberadas.
+    runner com `--sem-planou`; no `--receive` vale o endereço que ele usou), compara a impressão digital da chave com a do Planou e lista as credenciais liberadas.
     Igual: `cofre list` e `cofre run` funcionam como antes, nada é selado de novo. Diferente (a chave foi trocada depois
     do pacote): só avisa, não muda nada aqui nem no Planou.
   - *A chave não veio no pacote.* O `--restore` não faz par novo nem registra nada: uma chave nova derrubaria os
