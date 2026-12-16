@@ -976,22 +976,45 @@ def _logged_in_application(jid, isolated):
     finally: time.sleep(2)
 
 
+def _section(header, lines):
+    """The routine's text: the header and one line per item, or '' with nothing to say."""
+    return '\n'.join([header] + lines) if lines else ''
+
+
+def _stopped(e, header, lines):
+    """A run that stops with an error (SystemExit) carries what it already found in `e.partial` (PLN1408): the state
+    keeps those jobs as seen, so the caller shows the text before the error, or the news is never said."""
+    e.partial = _section(header, lines)
+    return e
+
+
+def _unmark(v, field, last):
+    """Gives back the date of the previous check (or none) to a job that was not called (no session): returns ''."""
+    if last: v[field] = last
+    else: v.pop(field, None)
+    return ''
+
+
 # ---------------- Applications you made directly on LinkedIn (1x/day, only with logged_in_sources) ----------------
-MAX_CHECK_APPLIED = 30      # logged-in calls per run (2 s between each); the rest is left for the next day
+MAX_CHECK_APPLIED = 30      # logged-in calls per run (2 s between each); the rest is left for the next day (oldest check first)
 
 def check_applied(s, now, limit=MAX_CHECK_APPLIED, isolated=None):
     """Jobs in 'interested' you already applied to via LinkedIn (applyingInfo.applied): move to 'applied' with the real
     date and the CV file you attached. Checks the oldest first and stores the date of the last check (also for a job
-    whose call failed alone, so it goes to the end of the line)."""
+    whose call failed alone, so it goes to the end of the line). The date goes BEFORE the call (PLN1408): a failure
+    that ends the routine (the one past ISOLATED_MAX, an expired cookie) leaves that job at the end too, and not at the
+    head of the line every day; only "no session" (None, nothing was called) gives it back its old date."""
     isolated = isolated or Isolated('APLICADAS', now)
     an = (s.get('jobs') or {}).get('tracked') or {}
     queue = sorted(((k, v) for k, v in an.items() if v.get('status') == 'interested' and str(k).isdigit()),
                    key=lambda kv: kv[1].get('applied_checked') or '')[:limit]
     lines, today = [], now.isoformat(timespec='seconds')
+    header = '== APLICADAS (voce aplicou direto no LinkedIn; registrei no funil)'
     for jid, v in queue:
-        c = _logged_in_application(jid, isolated)
-        if c is None: return ''
-        v['applied_checked'] = today
+        last, v['applied_checked'] = v.get('applied_checked'), today
+        try: c = _logged_in_application(jid, isolated)
+        except SystemExit as e: raise _stopped(e, header, lines)
+        if c is None: return _unmark(v, 'applied_checked', last)
         if c is False or c == REMOVED: continue
         if not c['has_applied']: continue
         v['status'] = 'applied'; v['when'] = c['when'] or today
@@ -1000,8 +1023,7 @@ def check_applied(s, now, limit=MAX_CHECK_APPLIED, isolated=None):
         day = dt(c['when']).astimezone(BRT).strftime('%d/%m') if c['when'] else '?'
         v['note'] = (v.get('note') or '') + f' | aplicou pelo LinkedIn em {day}' + (f' com {c["cv"]}' if c['cv'] else '')
         lines.append(f'-- {v.get("title", "")} — {v.get("company", "")} · aplicou em {day}' + (f' · CV: {c["cv"]}' if c['cv'] else '') + ' · movida para aplicado')
-    if not lines: return ''
-    return '\n'.join(['== APLICADAS (voce aplicou direto no LinkedIn; registrei no funil)'] + lines)
+    return _section(header, lines)
 
 # ---------------- Application progress (1x/day, with logged_in_sources) ----------------
 IN_PROGRESS = ('applied', 'replied', 'interview', 'offer')
@@ -1011,15 +1033,23 @@ ACTIVITY = {'VIEW': 'candidatura visualizada', 'VIEWED': 'candidatura visualizad
 def track_applications(s, now, limit=MAX_CHECK_APPLIED, isolated=None):
     """What LinkedIn shows after you applied (viewed, CV downloaded, job closed): only what is new since the
     last check. Does not change the status by itself (viewing is not replying); the model proposes the next step.
-    A job LinkedIn removed gets the closure 'removida' once and is not checked again (PLN1406)."""
+    A job LinkedIn removed gets the closure 'removida' once and is not checked again (PLN1406).
+    Rotation (PLN1408): checks the oldest 'progress_checked' first (absent = never checked, goes first) and stores it
+    for every job it called, a failed one included (before the call, like check_applied), so with more than `limit`
+    in progress the next day takes the others. Its own field, not 'applied_checked': that one is the APLICADAS check
+    of the same job while 'interested'."""
     isolated = isolated or Isolated('CANDIDATURAS', now)
     an = (s.get('jobs') or {}).get('tracked') or {}
-    queue = [(k, v) for k, v in an.items() if v.get('status') in IN_PROGRESS and str(k).isdigit()
-             and (v.get('closure') or {}).get('kind') != 'removida'][:limit]
-    lines = []
+    queue = sorted(((k, v) for k, v in an.items() if v.get('status') in IN_PROGRESS and str(k).isdigit()
+                    and (v.get('closure') or {}).get('kind') != 'removida'),
+                   key=lambda kv: kv[1].get('progress_checked') or '')[:limit]
+    lines, today = [], now.isoformat(timespec='seconds')
+    header = '== CANDIDATURAS (andamento no LinkedIn)'
     for jid, v in queue:
-        c = _logged_in_application(jid, isolated)
-        if c is None: return ''
+        last, v['progress_checked'] = v.get('progress_checked'), today
+        try: c = _logged_in_application(jid, isolated)
+        except SystemExit as e: raise _stopped(e, header, lines)
+        if c is None: return _unmark(v, 'progress_checked', last)
         if c is False: continue
         label = f'{v.get("title", "")} — {v.get("company", "")}'
         if c == REMOVED:
@@ -1035,8 +1065,7 @@ def track_applications(s, now, limit=MAX_CHECK_APPLIED, isolated=None):
             v['closure'] = {'kind': 'encerrada', 'when': now.astimezone(BRT).strftime('%d/%m')}
             lines.append(f'-- {label}: a vaga parou de receber candidaturas (voce segue em "{schema.label(v["status"])}")')
         v['activities_seen'] = sorted(seen)
-    if not lines: return ''
-    return '\n'.join(['== CANDIDATURAS (andamento no LinkedIn)'] + lines)
+    return _section(header, lines)
 
 # ---------------- Daily shortlist: "apply to these today" ----------------
 FIT_WEIGHT = {'forte': 4, 'médio-forte': 3, 'médio': 2, 'médio-fraco': 1}
@@ -1384,6 +1413,7 @@ def routines(s, now):
                     txt = fn(s, now, isolated=isolated)
                     if txt: out.append(txt)
             except SystemExit as e:
+                if getattr(e, 'partial', ''): out.append(e.partial)   # found before the stop, already in the state
                 out.append(f'{isolated.label}: nao consegui ({e.code})')
         if s.get('routine_shortlist') != today:
             s['routine_shortlist'] = today
@@ -1488,7 +1518,12 @@ def main():
     if a.daily_tasks:
         print(daily_tasks.show(load_state(), shortlist_rank)); return
     if a.acompanhar:
-        s = load_state(); txt = track_applications(s, datetime.now(timezone.utc)); save_state(s)
+        s = load_state()
+        try: txt = track_applications(s, datetime.now(timezone.utc))
+        except SystemExit as e:
+            if getattr(e, 'partial', ''): print(e.partial)   # what it saw before the stop, already in the state
+            raise
+        finally: save_state(s)   # a run that stops with an error keeps what it checked (PLN1408)
         print(txt or 'nada novo nas suas candidaturas'); return
     if a.faixa_real:
         c = json.load(open(paths.CONFIG, encoding='utf-8')) if os.path.exists(paths.CONFIG) else {}
@@ -1501,7 +1536,12 @@ def main():
         with open(paths.CRITERIA_LOG, 'a', encoding='utf-8') as f: f.write(f'{datetime.now().strftime("%Y%m%d-%H%M%S")} faixa observada: {emp} · {role} · {amount} ({source})\n')
         print(f'faixa observada gravada no config.json: {emp} · {role} · {amount} ({source}); {len(c["pay_ranges"]["observed"])} no total'); return
     if a.aplicadas is not None:
-        s = load_state(); txt = check_applied(s, datetime.now(timezone.utc), a.aplicadas); save_state(s)
+        s = load_state()
+        try: txt = check_applied(s, datetime.now(timezone.utc), a.aplicadas)
+        except SystemExit as e:
+            if getattr(e, 'partial', ''): print(e.partial)   # what it moved before the stop, already in the state
+            raise
+        finally: save_state(s)   # a run that stops with an error keeps what it checked (PLN1408)
         print(txt or 'nenhuma vaga em interessa com candidatura sua no LinkedIn'); return
     if a.reengajar:
         s = load_state(); cache = lm._names(); me = lm.me()

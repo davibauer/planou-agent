@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.156.4 (2026-12-16)
+- job-scout: a consulta diária das candidaturas em andamento no LinkedIn agora faz rodízio. Com mais de 30 em andamento, ela pegava sempre as mesmas 30 e as do fim nunca eram consultadas; agora começa pelas que nunca foram consultadas ou foram consultadas há mais tempo, e uma vaga cuja consulta falhou vai para o fim da fila em vez de prendê-la.
+- job-scout: a consulta das vagas em interessa (APLICADAS) também manda para o fim da fila a vaga que fez a rotina parar, e `scout.py --track` e `--applied` rodados à mão guardam o que já consultaram mesmo quando param com erro.
+- job-scout: quando a consulta das candidaturas ou das vagas em interessa para no meio (cookie vencido, falhas demais), as novidades que ela já tinha achado antes de parar aparecem antes da linha `nao consegui`, em vez de se perderem.
+
 ## 0.156.3 (2026-12-16)
 - job-scout: vaga removida do LinkedIn numa candidatura em andamento não derruba mais a rotina diária. Com 3 ou mais dessas vagas, a seção CANDIDATURAS falhava todo dia e as candidaturas seguintes nunca eram consultadas. Agora o 404 ou 410 confirmado na página pública vira o fechamento "removida", dito uma vez, a vaga não é consultada de novo e não conta como falha da fonte; falha de rede, 5xx e sessão vencida contam como antes.
 - job-scout: a falha da rotina de candidaturas sai como `CANDIDATURAS: nao consegui (...)`, e não mais como `APLICADAS`, e o aviso de vaga que falhou sozinha em `warnings.log` leva a hora do tick.
