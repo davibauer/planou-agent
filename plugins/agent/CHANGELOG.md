@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.155.1 (2026-12-15)
+- job-scout: um 403, 404 ou 5xx na consulta logada de uma vaga só, nas rotinas diárias `== APLICADAS` e `== CANDIDATURAS`, não vira mais aviso de sessão vencida (PLN1275). Antes de culpar o cookie, a rotina confere a sessão com a chamada leve de identidade do LinkedIn; se ela responde, aquela vaga fica de fora no dia, com uma linha em `warnings.log`, e as outras seguem. Com a identidade falhando também, o aviso de sessão recusada continua como antes. Mais de 2 falhas assim no mesmo dia saem como falha da rotina, dizendo que a sessão está válida e que a API pode ter mudado, sem pedir o cookie.
+
 ## 0.155.0 (2026-12-15)
 - Levar um funcionário pelo Planou, lado do computador de origem (PLN1386): quando a pessoa confirma o computador de destino na página do funcionário, o provisionador deste computador espera a passagem (até 5 min), para o runner e envia o funcionário ao Planou sozinho, sem Drive e sem senha. O pacote é o mesmo do `--export`, mas cifrado com uma chave sorteada na hora e selada para a chave do computador de destino: nem o Planou consegue abrir.
 - O envio vai em partes de 32 MB e continua de onde parou se a rede cair ou o serviço reiniciar, sem reenviar o que o Planou já tem. Nada vai em claro para o disco. Pacote acima de 2 GB não sai: a mudança falha com o aviso de mandar pelo Drive.
