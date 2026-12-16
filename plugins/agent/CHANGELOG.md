@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.156.1 (2026-12-16)
+- Testes: o teste do runner (`tests/test_agent_runner.py`) rodado sozinho pelo caminho não falha mais depois das 18h em dia útil (PLN1402). Sem o isolamento da suíte, o fechamento de lições (`== LICOES`) acordava o runner antes do primeiro long poll que o teste espera; agora o arquivo isola o ambiente como a suíte completa já fazia. A CI não era afetada e nada muda para quem usa o plugin.
+
 ## 0.156.0 (2026-12-16)
 - Sessão parada avisa no Planou (PLN1367): quando o runner acorda a sessão e ninguém o relança em 1 h (o Claude Code caiu ou a sessão travou), o provisionador local abre um alerta no horário de trabalho do agente (`business_hours`, seg a sex): "sessão de <agente> parada desde HH:MM: abra de novo com planou-agent <agente>". Um alerta por acordada; ele sai sozinho quando o runner volta, ou quando o agente é parado ou desligado depois do alerta. Religado, o agente tem de novo 1 h para a sessão subir antes de avisar, e um alerta já respondido com Ciente não volta. Runner parado de propósito, desligado ou que desistiu por falta de memória não gera aviso, e uma sessão aberta que ainda escreve no transcript está num turno longo, não parada.
 
