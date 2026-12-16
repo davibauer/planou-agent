@@ -73,7 +73,8 @@ class Gancho(Base):
             from watch_core import planou
             import paths
             planou.configure_agent(paths.NAME, paths.ROOT)
-            if not planou.active() or not planou.queue_enabled() or planou.paused(): return None, None
+            if not planou.active() or not planou.queue_enabled() or planou.paused() or planou.move_requested():
+                return None, None
             return planou, planou.queue_view()
         except Exception:
             return None, None

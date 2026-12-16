@@ -25,7 +25,10 @@ Every pass of provisioner.py reads GET /v1/provisioner/moves (Planou's PLN1375) 
      the runner was up before and is not now (an export that ended before stopping it changed nothing), the
      employee's window (planou-agent <name>, holding the launcher's lock) gets ~/.config/team/<name>.restart: the
      session closes and opens again, and the new session starts the runner. A runner started outside a session would
-     wake nobody (stop_guard.py). Without a window, the runner comes up with the next session.
+     wake nobody (stop_guard.py). Without a window, the runner comes up with the next session. In every phase (also
+     while waiting for the handoff, when nothing was stopped) the runner's note of the move (cache/planou/
+     move-requested.json, written when move_requested reached the session) is marked as ended: its next heavy tick
+     tells the session and the queue holds nothing anymore;
   done: nothing here (the employee is the other computer's; PLN1215 and departed() take it from there).
 
 Bookkeeping in data/state.json, "moves": move id -> name, phase (waiting, exporting, retry, sent, released, done,
@@ -102,6 +105,7 @@ class MoveOrigin:
         for mid, m in moves.items():
             state, rec = m.get('state'), recs.get(mid)
             if state in ENDED:
+                self.end_request(mid, state, rec, m)
                 self.release(mid, state, m.get('detail'))
             elif state in SENT and isinstance(rec, dict) and rec.get('phase') in MOVING:
                 rec['phase'] = 'sent'
@@ -116,8 +120,10 @@ class MoveOrigin:
             # over is over on Planou too; only one that never reached Planou whole turns the runner back on.
             until = rec.get('until') or 0
             if rec.get('phase') in ('exporting', 'retry') and until and now > until:
+                self.end_request(mid, 'expired', rec, None)
                 self.release(mid, 'sumiu da lista', None)
             elif rec.get('phase') in ('waiting', 'sent', 'refused') and (not until or now > until):
+                if rec.get('phase') != 'sent': self.end_request(mid, 'expired', rec, None)
                 rec.update(phase='done' if rec.get('phase') == 'sent' else 'released', ended=rec.get('ended') or now)
             if rec.get('ended') and now - rec['ended'] > KEEP_S: recs.pop(mid, None)
         active = sorted((m for m in moves.values() if m.get('state') in SENDING),
@@ -291,6 +297,21 @@ class MoveOrigin:
         if child is not None:
             try: child.wait(timeout=5)
             except subprocess.TimeoutExpired: pass
+
+    def end_request(self, mid, state, rec, m):
+        """Marks the runner's note of this move (cache/planou/move-requested.json) as ended, so its queue holds nothing
+        anymore and its next heavy tick says so. Only the note of this move; idempotent (Planou lists an ended move 24 h)."""
+        pv = self.pv
+        name = rec.get('name') if isinstance(rec, dict) else None
+        if not name and isinstance(m, dict): name = self.instance_of(m)
+        if not name: return
+        path = os.path.join(pv.instance_root(name), 'cache', 'planou', 'move-requested.json')
+        note = pv.read_json(path, None)
+        if not isinstance(note, dict) or note.get('move_id') != mid or note.get('ended'): return
+        try:
+            pv.write_atomic(path, json.dumps({**note, 'ended': state}, ensure_ascii=False, indent=1) + '\n')
+        except OSError as e:
+            pv.log(f'aviso: {name}: mudanca {mid}: nao consegui marcar o fim para o runner ({e.__class__.__name__})')
 
     def release(self, mid, state, detail):
         pv = self.pv

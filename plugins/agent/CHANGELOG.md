@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.157.0 (2026-12-16)
+- Mudança de computador pelo Planou: quando a pessoa confirma a mudança, o runner acorda a sessão com `-- MUDANCA PEDIDA <mudança> para <computador> (<host>)`. A sessão termina o passo em que está, não pega tarefa nova e escreve a passagem (`data/handoff.md`), que o provisionador leva no pacote. Antes a passagem nunca era escrita e a mudança sempre saía sem ela.
+- Enquanto a mudança está pedida, as linhas `-- FILA` vêm com `MUDANCA DE COMPUTADOR EM CURSO` e `fila started` de tarefa nova responde `ESPERE` (saída 7); o gancho `fila_parada` não cobra a tarefa parada. Se a mudança termina sem ir (cancelada, falhou ou venceu), o provisionador marca o fim e o tick seguinte traz `== MUDANCA ENCERRADA`: a fila volta a valer. No computador de destino, o mesmo pedido que volta do Planou depois da mudança não acorda a sessão nem segura a fila.
+
 ## 0.156.5 (2026-12-16)
 - O contrato da API do Planou usado pelo plugin foi atualizado para a versão atual do Planou.
 

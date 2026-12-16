@@ -1616,7 +1616,8 @@ def heartbeat(phase, next_tick=None, broken_sources=(), session_id=None, now=Non
     if links: _save('links_sent.json', {'sig': links[0], 'at': now.isoformat()})
     if docs: _docs_taken(docs[0], now)
     if 'roles' in body: _role_limit_from(res)
-    told = pause_from_heartbeat(res, phase, now) + confidentiality_from(res, phase, now) + pace_from(res, phase, now)
+    told = (pause_from_heartbeat(res, phase, now) + move_from_heartbeat(phase, now) + confidentiality_from(res, phase, now)
+            + pace_from(res, phase, now))
     lessons_erased_from(res)
     return reaped + told + (flush_attachments(now) if phase == 'tick' else [])
 
@@ -1746,6 +1747,9 @@ EVENTS = {
     # `== PAPEL MUDOU` for the session. Without a handler (a plugin whose manifest is read only) it is acknowledged unread
     # (a change of the interval, kind "tick", is applied by the runner right after the light loop sees it: TICK_CHANGED)
     'agent_docs_changed': {},
+    # the person confirmed the move to another computer (Planou PLN1389): wakes the session with `-- MUDANCA PEDIDA`; the
+    # move is kept in cache/planou/move-requested.json (move_note) and holds new queue work until it ends (move_gate)
+    'move_requested': {'wake': True},
     'task_completed': {}, 'task_reopened': {}, 'task_changed': {}, 'task_deleted': {}, 'task_restored': {},
 }
 WAKE_TYPES = tuple(k for k, v in EVENTS.items() if v.get('wake'))
@@ -2189,6 +2193,8 @@ def line(ev):
                                       f'data {_date(p.get("due"))}' if _date(p.get('due')) else '',
                                       f'prazo {_date(p.get("deadline"))}' if _date(p.get('deadline')) else '') if x)
         head = f'{QUEUE_PREFIX}{" LIBERADA" if kind == "task_released" else ""} {one_line(p.get("pid"), 20)}: {one_line(p.get("title"))} ({extra})'
+        if move_requested() or _S.get('move_in_block'):
+            return f'{head} -> {MOVING_TEXT}'
         chg = rework_for(p, ev.get('seq'))
         if chg:
             # the task comes back after "Pedir ajuste": the same branch and PR, with the person's text as the brief
@@ -2236,6 +2242,8 @@ def line(ev):
 
     if kind == COMMENT_EVENT:
         return comment_line(p)
+    if kind == MOVE_EVENT:
+        return move_line(p)
     if kind == 'agent_paused':
         return pause_lines(p, p.get('in_progress'))
     if kind == 'agent_resumed':
@@ -2309,6 +2317,9 @@ def poll_wait(next_tick=None, poll_s=None, wait=None):
     for k in sorted(ib['events'], key=int):
         ev = ib['events'][k]
         if k in ib['printed'] or ev.get('type') not in WAKE_TYPES: continue
+        if move_known(ev):
+            ib['printed'][k] = datetime.now(timezone.utc).isoformat()      # the same move again: told once
+            continue
         if ev.get('type') in DELIVER_TYPES and _message_id(ev) in msgs['delivered']:
             ib['printed'][k] = datetime.now(timezone.utc).isoformat()      # the repeated one: never twice in the session
             if int(k) not in msgs['to_ack']: msgs['to_ack'].append(int(k))
@@ -2319,7 +2330,13 @@ def poll_wait(next_tick=None, poll_s=None, wait=None):
     _save('messages.json', msgs)
     if msgs['to_ack'] and not new: ack_delivered()
     if not new: return '', how
-    return '\n'.join([f'== PLANOU ({len(new)})'] + [line(e) for e in new]), how
+    # a move among the new events: the queue lines of the same block already say it (the note is written only when the
+    # block reaches the session, in cursor_commit)
+    _S['move_in_block'] = any(e.get('type') == MOVE_EVENT for e in new)
+    try:
+        return '\n'.join([f'== PLANOU ({len(new)})'] + [line(e) for e in new]), how
+    finally:
+        _S.pop('move_in_block', None)
 
 
 def cursor_commit(now=None):
@@ -2334,6 +2351,7 @@ def cursor_commit(now=None):
         queue_note(ev)
         changes_note(ev)
         pause_note(ev)
+        move_note(ev)
         if ev.get('type') in DELIVER_TYPES:
             msgs['delivered'][_message_id(ev)] = {'seq': int(k), 'at': stamp}
             if int(k) not in msgs['to_ack']: msgs['to_ack'].append(int(k))
@@ -2529,9 +2547,10 @@ def apply_events(events, apply, on_ask=None, on_change=None, on_state=None):
             if not printed:
                 if kind == 'task_assigned' and not key.startswith(prefix):
                     lines.append(f'PLANOU: {p.get("pid")} atribuida a voce pelo usuario: {p.get("title")}')
-                elif kind in WAKE_TYPES:
+                elif kind in WAKE_TYPES and not move_known(ev):
                     lines.append(line(ev) + (' -> aplicado' if handled else ''))
             pause_note(ev)              # after its line: the resume line reads the tasks held by the pause
+            move_note(ev)
             ib['printed'][str(last)] = datetime.now(timezone.utc).isoformat()
             continue
         if not key.startswith(prefix): continue
@@ -2851,6 +2870,149 @@ def _pause_gate(ref):
     until = when_label(p.get('until'))
     return (f'ESPERE: agente pausado pelo teto de custo{f" ate {until}" if until else ""}. Nao comece tarefa nova'
             + (' nem retome a que travou pela pausa' if held else '') + '; ela segue na fila e volta quando vier == DESPAUSADO.')
+
+
+# ---------------------------------------------------------------- move requested (move_requested, Planou PLN1389)
+#
+# The person confirmed that the employee goes to another computer. The runner wakes the session once with
+# `-- MUDANCA PEDIDA <move> para <computer> (<host>)`: it finishes the step it is on, takes no new task and writes
+# data/handoff.md; the provisioner of this computer (move_origin.py) exports the instance once the handoff is there (or
+# after its wait) and stops the runner itself. Until the move ends, no new queue work: a `-- FILA ...` line says the move
+# is in course and `fila started` of a task not started yet answers ESPERE (exit MOVING_EXIT).
+#
+# cache/planou/move-requested.json: {move_id, computer, host (the destination's), confirmed_at, seq, seen_at, here (this
+# computer's hostname)}; cache/ never goes in the export package. A move that ends without going (cancelled, failed,
+# expired) is marked "ended" by the provisioner (move_origin.end_request); the next heavy tick prints
+# `== MUDANCA ENCERRADA` once and marks it "told". The ended note stays as a tombstone of that move (an event of it that
+# comes again, its ack lost, never holds the queue again, and the provisioner never marks it twice) until a new move
+# replaces it or MOVE_KEEP_H (Planou's Moves:KeepHours) pass; after that no note holds anything (a move that went
+# stops this runner long before).
+MOVE_EVENT = 'move_requested'
+MOVE_FILE = 'move-requested.json'
+MOVE_PREFIX = '-- MUDANCA PEDIDA'
+MOVE_ENDED_PREFIX = '== MUDANCA ENCERRADA'
+MOVE_KEEP_H = 24
+MOVING_EXIT = 7
+MOVING_TEXT = ('MUDANCA DE COMPUTADOR EM CURSO, nao comecar: sem `fila started`; a tarefa segue na fila e vai junto para o '
+               'outro computador')
+MOVE_ENDED_HOW = {'cancelled': 'cancelada', 'failed': 'falhou', 'expired': 'venceu'}
+
+
+def _move_state():
+    st = _load(MOVE_FILE, None) if _S['root'] else None
+    return st if isinstance(st, dict) and isinstance(st.get('move_id'), str) and st['move_id'] else None
+
+
+def _move_drop(why=None, now=None):
+    try:
+        os.remove(os.path.join(_cache_dir(), MOVE_FILE))
+    except OSError:
+        return
+    if why: _log('warnings.log', f'AVISO (planou): {why}', now)
+
+
+def move_requested(now=None):
+    """The move in course ({move_id, computer, host, confirmed_at, ...}) or None: none noted, one the provisioner marked
+    as ended, one noted on another computer (removed) or one older than MOVE_KEEP_H."""
+    st = _move_state()
+    if not st or st.get('ended'): return None
+    here = st.get('here')
+    if isinstance(here, str) and here and here.lower() != socket.gethostname().lower():
+        _move_drop(f'{MOVE_FILE} de outro computador ({one_line(here, 80)}); ignorado e apagado', now)
+        return None
+    seen = _instant(st.get('seen_at'))
+    if seen and seen.tzinfo and (now or datetime.now(timezone.utc)) - seen > timedelta(hours=MOVE_KEEP_H):
+        return None
+    return st
+
+
+def move_settled(ev):
+    """True for a move_requested this computer is the destination of: the move restored here (data/restored.json, written
+    by --receive, has its move_id) or, failing that, the event's host (the destination's) is this computer. The origin
+    may stop before its heavy tick acknowledged the event, and the destination reads from Planou's cursor with an empty
+    cache/: the same event comes again there, and must neither wake the session nor hold its queue."""
+    if ev.get('type') != MOVE_EVENT or not _S['root']: return False
+    p = ev.get('payload') or {}
+    mid = str(p.get('move_id') or '')
+    try:
+        with open(os.path.join(_S['root'], 'data', 'restored.json'), encoding='utf-8') as f: mark = json.load(f)
+    except (OSError, ValueError):
+        mark = None
+    if mid and isinstance(mark, dict) and mark.get('move_id') == mid: return True
+    host = p.get('host')
+    return isinstance(host, str) and bool(host.strip()) and host.strip().lower() == socket.gethostname().lower()
+
+
+def move_known(ev):
+    """True for a move_requested already handled: its move is noted (a repeated event never wakes the session twice) or
+    this computer is its destination (move_settled)."""
+    if ev.get('type') != MOVE_EVENT: return False
+    st = _move_state()
+    if st and st.get('move_id') == str((ev.get('payload') or {}).get('move_id') or ''): return True
+    return move_settled(ev)
+
+
+def _move_where(p):
+    computer, host = one_line(p.get('computer'), 80), one_line(p.get('host'), 80)
+    if computer and host and computer.lower() != host.lower(): return f'{computer} ({host})'
+    return computer or host or 'outro computador'
+
+
+def move_line(p):
+    """The `-- MUDANCA PEDIDA` line: what the session does while the provisioner waits for the handoff."""
+    mid = one_line(p.get('move_id'), 40)[:8] or '?'
+    return (f'{MOVE_PREFIX} {mid} para {_move_where(p)}: termine o passo atual, nao pegue tarefa nova (`fila started` '
+            f'responde ESPERE), escreva data/handoff.md (o que esta em andamento, o que falta, onde parou) em ate 5 min; '
+            f'o provisionador exporta sozinho depois dela: nao rode --export a mao')
+
+
+def move_note(ev, now=None):
+    """Keeps move-requested.json for a move_requested (idempotent by move_id). Called where the event reaches the session
+    (cursor_commit, apply_events)."""
+    if ev.get('type') != MOVE_EVENT or not _S['root']: return
+    p = ev.get('payload') or {}
+    mid = str(p.get('move_id') or '')
+    if not mid or move_known(ev): return
+    now = now or datetime.now(timezone.utc)
+    _save(MOVE_FILE, {'move_id': mid, 'computer': p.get('computer'), 'host': p.get('host'),
+                      'confirmed_at': p.get('confirmed_at'), 'seq': ev.get('seq'),
+                      'seen_at': now.isoformat(timespec='seconds'), 'here': socket.gethostname()})
+
+
+def move_from_heartbeat(phase, now=None):
+    """On the heavy tick: a move the provisioner marked as ended (it did not go) prints `== MUDANCA ENCERRADA` once (the
+    note stays, "told", as the tombstone of that move); a note older than MOVE_KEEP_H goes (a warning in warnings.log when
+    it still held the queue)."""
+    if phase != 'tick': return []
+    st = _move_state()
+    if not st: return []
+    mid = one_line(st.get('move_id'), 40)[:8]
+    seen = _instant(st.get('seen_at'))
+    if seen and seen.tzinfo and (now or datetime.now(timezone.utc)) - seen > timedelta(hours=MOVE_KEEP_H):
+        _move_drop(None if st.get('ended') else f'mudanca {mid} sem fim visto em {MOVE_KEEP_H} h; a fila volta a valer', now)
+        return []
+    if st.get('ended'):
+        if st.get('told'): return []
+        _save(MOVE_FILE, {**st, 'told': (now or datetime.now(timezone.utc)).isoformat(timespec='seconds')})
+        how = MOVE_ENDED_HOW.get(st.get('ended')) or one_line(st.get('ended'), 40)
+        return [f'{MOVE_ENDED_PREFIX} {mid} ({how}): o funcionario segue neste computador; a fila volta a valer: `fila ver` '
+                f'para as liberadas que esperaram (retrabalho: mesma branch e PR) e `fila started`; a passagem '
+                f'data/handoff.md fica como esta']
+    move_requested(now)                 # a note written on another computer goes here
+    return []
+
+
+def move_gate(ref):
+    """While a move is requested: None when `fila started` may go (a task already started here), else the ESPERE line."""
+    st = move_requested()
+    if not st: return None
+    try:
+        _tid, entry = _queue_entry(ref)
+    except PlanouError:
+        entry = None
+    if (entry or {}).get('state') == 'started': return None
+    return (f'ESPERE: mudanca para {_move_where(st)} em curso. Nao comece tarefa nova: ela segue na fila e vai junto; '
+            'termine o passo atual e escreva data/handoff.md.')
 
 
 # ---------------------------------------------------------------- weekly quota pace (PLN1281)
@@ -5758,6 +5920,9 @@ def queue_view():
         out['pausado'] = {**{k: pause.get(k) for k in ('reason', 'label', 'since', 'until')},
                           'em_andamento': [r.get('pid') for r in pause.get('in_progress') or []],
                           'travadas_pela_pausa': [h.get('pid') for h in held]}
+    moving = move_requested()
+    if moving:
+        out['mudanca'] = {k: moving.get(k) for k in ('move_id', 'computer', 'host', 'confirmed_at')}
     return out
 
 
@@ -5890,6 +6055,10 @@ def _fila(a, ap):
         if wait:
             print(wait)
             return PAUSED_EXIT
+        wait = move_gate(ref)
+        if wait:
+            print(wait)
+            return MOVING_EXIT
         wait = pace_gate_started(ref)
         if wait:
             print(wait)
@@ -6609,14 +6778,14 @@ def _queue_left(pid, reason, now=None):
 def _act_queue(code, res, now):
     """`tarefa nova --fila` after the sync: the row says whether the task is the agent's (it then has a queue entry in
     Planou); if so, `started` goes right away. Returns {"state": started | waiting (the "Ao mesmo tempo" limit is full:
-    409 not_released) | paused (cost cap) | not_taken (Planou did not give it to the agent) | not_delivered (409
+    409 not_released) | paused (cost cap, or a move to another computer in course: the ESPERE line in "why") | not_taken (Planou did not give it to the agent) | not_delivered (409
     not_in_queue: the agent's, but Planou has not delivered it) | error, "why"}. Only an accepted `started` marks the
     task as the current one (progress): in every other outcome the cost marker stays as it was."""
     r = _S.get('results', {}).get(f'{_S["agent"]}:{code}') or {}
     if 'assignee' in (r.get('ignored_fields') or []) or not (r.get('assignee') or {}).get('self'):
         why = next((n for n in res['notes'] if 'assignee' in str(n)), None)
         return {'state': 'not_taken', 'why': why}
-    wait = _pause_gate(res['pid'])
+    wait = _pause_gate(res['pid']) or move_gate(res['pid'])
     if wait: return {'state': 'paused', 'why': wait}
     try:
         progress('started', res['pid'], now=now)

@@ -115,6 +115,14 @@ Sem instância (`/agent` sozinho): `python3 $S/scripts/agent.py` lista as instâ
     terminar o que está `EM ANDAMENTO` (ou `fila blocked` com a nota). `== DESPAUSADO (...)`: pode seguir; `RETOMAR
     <PID>` volta com `fila started`. Comportamento `task-queue`, "Pausado no teto de custo". Também vem fora do
     bloco, no tick pesado, quando o runner liga com a pausa em vigor.
+  - `-- MUDANCA PEDIDA <mudança> para <computador> (<host>): ...`: a pessoa confirmou no Planou que o funcionário vai
+    para outro computador. Terminar o passo em que está (sem começar outro), não pegar tarefa nova (as linhas `-- FILA`
+    vêm com `MUDANCA DE COMPUTADOR EM CURSO` e `fila started` de tarefa nova responde `ESPERE`, exit 7) e escrever em
+    até 5 min `<instância>/data/handoff.md`, a passagem que o `--export` leva: o que está em andamento (PID, branch,
+    PR), o que falta e onde parou. Não rodar `--export` à mão nem parar o runner: o provisionador deste computador
+    exporta depois da passagem (sem ela, depois de 5 min, sai sem passagem) e para o runner. Dizer ao usuário em uma
+    linha. `== MUDANCA ENCERRADA <mudança> (cancelada|falhou|venceu)`: a mudança não foi; a fila volta a valer e o
+    trabalho segue daqui (`fila ver` para as liberadas que esperaram, `fila started`; retrabalho na mesma branch e PR).
   - `PLANOU: <PID> concluida|reaberta pelo usuario`: só registro; mencionar se mudar algo em andamento.
 - **`== PAPEL MUDOU (n)`**: a pessoa editou o papel na aba Papel do Planou e o runner já aplicou (gravou, validou e
   respondeu ao Planou). Reler agora o que cada linha `-- ...: aplicada -> reler <arquivo>` diz (o `instructions.md`, o

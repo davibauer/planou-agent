@@ -60,6 +60,14 @@ clicar Despausar. Enquanto durar:
 `== DESPAUSADO (...)`: pode pegar trabalho de novo. Cada `RETOMAR <PID>` travou pela pausa: `$PL fila started <PID>` e
 o worker de volta na mesma branch. Sessão nova com a pausa em vigor: o tick pesado traz o `== PAUSADO` de novo.
 
+## Mudança de computador pedida: `-- MUDANCA PEDIDA` e `== MUDANCA ENCERRADA`
+
+Enquanto a mudança estiver pedida, nada novo: as linhas `-- FILA ...` vêm com `MUDANCA DE COMPUTADOR EM CURSO, nao
+comecar` e `fila started` de tarefa ainda não começada responde `ESPERE: mudanca para ... em curso` (exit 7): não
+começar, a tarefa vai junto. A que já está em andamento termina o passo atual (o que dá para terminar em poucos minutos)
+e para ali. `$PL fila ver` traz `mudanca`. `== MUDANCA ENCERRADA (cancelada|falhou|venceu)`: a mudança não foi, a fila
+volta a valer (SKILL, "O que o runner traz").
+
 ## Acima do ritmo da cota: `ESPERE: acima do ritmo: ...`
 
 A cota semanal da assinatura se gasta por igual quando o usado não passa da parte da semana que já correu (o ritmo, que
