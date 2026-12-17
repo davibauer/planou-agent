@@ -44,7 +44,11 @@ The instance declares its VPN in the "vpn" object of its config.json (edited on 
 
 The password goes from memory to a root-only file on /run that the unit reads and that is removed as soon as the
 tunnel is up or failed, also when this command is stopped by a signal (one that comes during the removal does not
-skip it); the code goes the same way. The removal is checked: when it fails, the command says so, with the path.
+skip it); the code goes the same way. The file is written by a child, and the removal only runs once that child is
+over and collected (its input closed, then SIGTERM, then SIGKILL), so a write cut short by a signal or by the time limit
+does not land after the removal. sudo runs in a process group of its own: it drops a SIGTERM that comes from its own
+group instead of passing it on to the command. When the child had to be killed (under root "wsl", also ended by
+SIGTERM), the write may still be alive and the command says so. The removal is checked: when it fails, the command says so, with the path.
 Neither goes to an argument, this command's output, a log or Planou. What the server logs on a failure is printed
 without the lines that name a password, a token or a cookie and with the user, the password and the code masked, also
 in base64 and URL-encoded (the forms of the vault's mask, cofre.mask_pairs).
@@ -81,6 +85,7 @@ FALLBACK_KEYS = {'user': 'VPN_USER', 'password': 'VPN_PASS'}
 OPENCONNECT = ('openconnect', '/usr/sbin/openconnect', '/usr/local/sbin/openconnect')
 VPNC_SCRIPTS = ('/usr/share/vpnc-scripts/vpnc-script', '/etc/vpnc/vpnc-script')
 CMD_TIMEOUT_S = 30
+REAP_S = 3               # each wait for the child that writes the password file to end, once it has to end
 LOG_LINES, LOG_SHOWN = 40, 15
 SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 LOCK_NAME, LOCK_POLL_S = 'vpn-up.lock', 0.2
@@ -194,6 +199,14 @@ def _run(argv, input=None, timeout=CMD_TIMEOUT_S):
         return 124, ''
     except OSError:
         return 126, ''
+
+
+def _spawn(argv, own_group=False):
+    """A child with its three streams as pipes (stderr into stdout), no shell. The caller collects it. own_group: the
+    child leads a process group of its own, in the same session (so sudo still finds the terminal and what it keeps by
+    session): a signal of the terminal no longer reaches it, and one sent by this process comes from another group."""
+    group = {} if not own_group else {'process_group': 0} if sys.version_info >= (3, 11) else {'preexec_fn': os.setpgrp}
+    return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **group)
 
 
 def _iface_up(name): return os.path.isdir(os.path.join('/sys/class/net', name))
@@ -407,14 +420,71 @@ class _Signalled(Exception):
 class _Guard:
     """The handler of SIGNALS while the password file may exist. The first signal is kept (signum). It raises
     _Signalled once, and only while armed (the block that writes the file and waits): a signal that comes later, when
-    the removal is about to run or running, is only kept, so nothing skips the removal."""
-    def __init__(self): self.armed, self.signum = False, None
+    the removal is about to run or running, is only kept, so nothing skips the removal. stray: the child that writes
+    the file did not end in a way that says its command ended too, so the file may come back after the removal."""
+    def __init__(self): self.armed, self.signum, self.stray = False, None, False
 
     def __call__(self, signum, _frame):
         if self.signum is None: self.signum = signum
         if self.armed:
             self.armed = False
             raise _Signalled(signum)
+
+    def arm(self):
+        """Armed again; a signal kept meanwhile is raised here."""
+        self.armed = True
+        if self.signum is not None:
+            self.armed = False
+            raise _Signalled(self.signum)
+
+
+def _reap(p, relays):
+    """Ends the child that writes the password file and collects it, each wait bounded by REAP_S: its input closed
+    (the write ends by itself), then SIGTERM, then SIGKILL. True when what it started as root is over too: it ended by
+    itself, or by a SIGTERM that it passes on to its command and waits for (relays: sudo does when the signal comes
+    from outside its process group, which is why _spawn gives it its own; nothing says wsl.exe does). Past that, the
+    command may outlive the child and still write the file."""
+    ended = None
+    for step in ('eof', 'terminate', 'kill'):
+        try:
+            if step != 'eof': getattr(p, step)()
+            elif p.stdin: p.stdin.close()
+        except (OSError, ValueError):
+            pass
+        try:
+            p.wait(timeout=REAP_S); ended = step; break
+        except subprocess.TimeoutExpired:
+            continue
+    with contextlib.suppress(OSError, ValueError):
+        if p.stdout: p.stdout.close()
+    return ended == 'eof' or (relays and ended == 'terminate')
+
+
+def write_infile(v, root, data, guard):
+    """Writes the password file as root, by a child. (code, output): 127 when the program does not exist, 124 past
+    the timeout. It only returns, or lets a signal through, with the child over and collected, so the removal that
+    follows never runs before a write that is still on its way. guard.stray: the write may still be alive (_reap).
+    A signal while the child is started or collected is only kept (raised by the caller's guard.arm()): raised there,
+    it would leave a child that nobody holds."""
+    guard.armed = False
+    sudo = root[0] == 'sudo'
+    try:
+        p = _spawn(root + ['sh', '-c', 'umask 077; cat > "$1"', 'sh', v.infile], own_group=sudo)
+    except FileNotFoundError:
+        return 127, ''
+    except OSError:
+        return 126, ''
+    try:
+        try:
+            guard.arm()             # a signal from here to the end of the write stops the write
+            out, _err = p.communicate(data, timeout=CMD_TIMEOUT_S)
+            return p.returncode, (out or b'').decode('utf-8', 'replace')
+        except subprocess.TimeoutExpired:
+            return 124, ''
+        finally:
+            guard.armed = False     # alone here: a signal that comes right at this line does not skip the collection
+    finally:
+        if not _reap(p, sudo): guard.stray = True
 
 
 def remove_infile(v, root):
@@ -429,7 +499,7 @@ def remove_infile(v, root):
     return False
 
 
-def _lock_limit(v): return v.wait_s + 5 * CMD_TIMEOUT_S      # what one `up` may take, with room
+def _lock_limit(v): return v.wait_s + 5 * CMD_TIMEOUT_S + 3 * REAP_S      # what one `up` may take, with room
 
 
 @contextlib.contextmanager
@@ -489,8 +559,9 @@ def up_openconnect(v, a):
                 if guard.signum is not None: raise _Signalled(guard.signum)    # it came before the block was armed
                 _run(root + ['systemctl', 'stop', v.unit]); _run(root + ['systemctl', 'reset-failed', v.unit])
                 since = _now()              # the log read below is the one of this attempt, never of an earlier one
-                code, out = _run(root + ['sh', '-c', 'umask 077; cat > "$1"', 'sh', v.infile],
-                                 input=(password + '\n' + (otp + '\n' if otp else '')).encode('utf-8', 'surrogateescape'))
+                code, out = write_infile(v, root, (password + '\n' + (otp + '\n' if otp else '')).encode('utf-8', 'surrogateescape'),
+                                         guard)
+                guard.arm()                 # a signal kept while the child that writes was collected
                 if code != 0:
                     raise Stop(EXIT_PROGRAM, f'{v.label()}: nao consegui gravar como root ({root[0]}): ' + ' | '.join(scrub(out, secrets))[:300])
                 code, out = _run(root + ['systemd-run', '--quiet', f'--unit={v.unit}', '--collect', '-p',
@@ -509,6 +580,10 @@ def up_openconnect(v, a):
     finally:
         for s in SIGNALS: signal.signal(s, signal.SIG_IGN)     # the rm is a child: a Ctrl-C of the terminal reaches it too
         removed = remove_infile(v, root)
+        if guard.stray:
+            removed = False
+            say(f'{v.label()}: ATENCAO: a gravacao do arquivo da senha ({v.infile}) nao terminou sozinha. Ele '
+                f'pode reaparecer: avise a pessoa para conferir e apagar como root (rm -f {v.infile})')
         for s, old in before.items(): signal.signal(s, old)
     if guard.signum is not None:
         say(f'{v.label()}: interrompido por sinal' + ('; o arquivo da senha foi apagado' if removed else ''))

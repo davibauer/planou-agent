@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.157.6 (2026-12-17)
+- VPN da instância (`vpn.py`): o arquivo da senha em `/run` não reaparece depois de apagado. Quando a gravação é interrompida por um sinal ou passa do limite de tempo, o comando agora espera ela terminar (ou a encerra) antes de apagar o arquivo; antes, uma gravação atrasada podia terminar depois da remoção e deixar a senha para trás (PLN1429).
+- Se a gravação travar a ponto de precisar ser morta (no WSL, também quando só termina com o pedido de encerramento), o comando avisa com `ATENCAO: a gravacao do arquivo da senha ... nao terminou`, com o caminho e o comando para conferir e apagar, e não diz que o arquivo foi apagado.
+
 ## 0.157.5 (2026-12-17)
 - Teams: mensagem cujo corpo é um texto com link (título do artigo que leva ao endereço) agora chega com o endereço ao lado do texto, como "Título do artigo (https://...)", e o link entra em messages/shared como já acontecia com o link solto. Antes chegava só o texto e o material compartilhado se perdia. Quando o texto já é o próprio endereço, ele aparece uma vez só; link que não é http ou https (mailto, javascript) continua só com o texto. Vale também para a leitura de chats pelo work-inbox e para mensagens encaminhadas.
 
