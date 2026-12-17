@@ -13,8 +13,8 @@ Rich text: **negrito**, *italico*, `codigo`, [texto](url). Linhas em branco sepa
 
 CLI (debug):
   notion_daily.py dia 2026-09-22                    # id da pagina do dia (cria se nao existir)
-  notion_daily.py secao 2026-09-22 AUR              # blocos atuais da secao
-  notion_daily.py publicar 2026-09-22 AUR arq.md    # reescreve a secao com o markdown do arquivo
+  notion_daily.py secao 2026-09-22 ABC              # blocos atuais da secao
+  notion_daily.py publicar 2026-09-22 ABC arq.md    # reescreve a secao com o markdown do arquivo
 """
 import json, os, re, sys, urllib.request, urllib.error
 from datetime import datetime, timezone, timedelta

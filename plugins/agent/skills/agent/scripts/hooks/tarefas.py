@@ -98,7 +98,7 @@ class Gancho(Base):
                         help='Top do dia: marca ate 3 tarefas (na ordem) como o que faz o dia valer; "--top -" limpa o de hoje')
 
     def cli(self, a, ctx):
-        """--top AUR-1 AUR-7 (up to 3, in order) | --top - (today on purpose without a top). Same state key the engine's
+        """--top ABC-1 ABC-7 (up to 3, in order) | --top - (today on purpose without a top). Same state key the engine's
         own CLI writes (tarefas_notion.top[<today BRT>]); the page picks it up on the next tick."""
         if a.top is None: return False
         core.exige_live('--top')

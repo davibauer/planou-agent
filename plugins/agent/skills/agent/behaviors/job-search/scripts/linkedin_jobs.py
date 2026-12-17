@@ -214,7 +214,7 @@ def _is_work_hybrid(text):
     return False
 
 def work_format(text):
-    """Contract type/work arrangement tags found in the description (the 220-char summary hides this; Caylent said CLT in the footer)."""
+    """Contract type/work arrangement tags found in the description (the 220-char summary hides this; one posting said CLT only in the footer)."""
     tags = [label for rx, label in WORK_FORMATS if label != 'híbrido' and re.search(rx, text, re.I)]
     if _is_work_hybrid(text): tags.insert(len(tags) - ('presencial' in tags), 'híbrido')
     if EXPLICIT_REMOTE.search(text or ''): tags.append('remoto')

@@ -24,7 +24,7 @@ from . import notion_page as nd
 from . import notion_decisions as dn
 
 API = 'https://api.notion.com/v1'
-SIGLA = None                              # configura() define: 'AUR', 'TKB', ...
+SIGLA = None                              # configura() define: 'ABC', 'XYZ', ...
 G = {'link_auto': lambda t: '', 'autolink': lambda t: t, 'necessidades': lambda s: [], 'conserto': {},
      'fontes_extras': lambda s, agora: {}, 'verifica_links': lambda s, dry: [], 'sem_tarefa_fontes': lambda s, ini: [],
      'inicio': None, 'verifica_cwd': os.path.expanduser('~'), 'rotulos': {},
@@ -67,7 +67,7 @@ def configura(sigla, **ganchos):
         G[k] = v
 BRT = timezone(timedelta(hours=-3))
 JANELA_PEND = timedelta(days=14)          # pendencia resolvida/ignorada ha mais que isso nao entra (a fila guarda historico longo)
-# ordem = ordem das colunas do quadro Kanban AUR (aba da base). "A fazer"/"Feito" substituiram "Aberta"/"Concluída" em
+# ordem = ordem das colunas do quadro Kanban ABC (aba da base). "A fazer"/"Feito" substituiram "Aberta"/"Concluída" em
 # 23/09/2026 (a API nao renomeia opcao de select: as linhas foram movidas e as opcoes velhas ficaram vazias)
 STATUS = {'Impedimento': 'red', 'Decisão': 'orange', 'A fazer': 'blue', 'Fazendo': 'purple', 'Aguardando': 'yellow',
           'Feito': 'green', 'Descartada': 'gray', 'Sem ação': 'default'}
@@ -214,13 +214,13 @@ def dias_uteis(de, ate):
     return n
 
 
-# ---------------- ids sequenciais AUR-N (23/09/2026: "nao seria melhor trabalharmos com ids sequenciais, tipo aur-213") --------
+# ---------------- ids sequenciais ABC-N (pedido: "nao seria melhor trabalharmos com ids sequenciais, tipo abc-213") --------
 # Um codigo so por tarefa, dado quando ela entra na base e nunca renumerado; o prefixo da empresa evita colisao entre agents
-# (21/09: um `a3-C` da secao BRV foi lido como resposta de outra instancia). As chaves internas aN/pN continuam no estado e nos
-# comandos do agent; todo comando do tarefas_notion.py aceita AUR-N ou aN/pN.
+# (um `a3-C` da secao de uma empresa ja foi lido como resposta de outra instancia). As chaves internas aN/pN continuam no estado e nos
+# comandos do agent; todo comando do tarefas_notion.py aceita ABC-N ou aN/pN.
 
 def ids(s, agora=None):
-    """{cod_interno: 'AUR-N'}; atribui os que faltam em ordem de entrada. `agora` = o mesmo relogio de itens() (sem
+    """{cod_interno: 'ABC-N'}; atribui os que faltam em ordem de entrada. `agora` = o mesmo relogio de itens() (sem
     ele, uma fonte extra que congela a lista do dia, como a lista curta do job-scout, congelaria a do dia de hoje)."""
     st = s.setdefault('tarefas_notion', {}); m = st.setdefault('ids', {})
     novos = [(it.get('entrou') or '', c) for c, it in _itens_crus(s, agora).items() if c not in m]
@@ -230,13 +230,13 @@ def ids(s, agora=None):
 
 
 def ids_gravados(s):
-    """{cod_interno: 'AUR-N'} of the tasks already numbered, without numbering new ones (ids() does that)."""
+    """{cod_interno: 'ABC-N'} of the tasks already numbered, without numbering new ones (ids() does that)."""
     m = (s.get('tarefas_notion') or {}).get('ids') or {}
     return {c: f'{SIGLA}-{n}' for c, n in m.items()}
 
 
 def interno(s, x):
-    """'AUR-12' / 'aur-12' / 'a6' / 'p13' -> chave interna ('a6')."""
+    """'ABC-12' / 'abc-12' / 'a6' / 'p13' -> chave interna ('a6')."""
     import re
     m = re.fullmatch(r'(?i)' + SIGLA + r'-(\d+)', (x or '').strip())
     if not m: return x
@@ -276,7 +276,7 @@ def curto_pend(p):
     nome = ''
     if quem and not quem.startswith('('):
         nome = quem.split('@')[0].split(',')[0].split()[0]
-        if '.' in nome: nome = [x for x in nome.split('.') if x != 'ext'][0].capitalize()   # ext.mauricio.tomida -> Mauricio
+        if '.' in nome: nome = [x for x in nome.split('.') if x != 'ext'][0].capitalize()   # ext.fulano.silva -> Fulano
     limpo = re.sub(r'^((ENC|RE|FW|FWD|RES|Convite|Invitation)\s*:\s*)+', '', assunto, flags=re.I)
     if fonte == 'calendar':
         m = re.search(r'(\d{2}/\d{2})', assunto)
@@ -298,8 +298,8 @@ def _dia_util_anterior(d):
 
 def tick(s, dry=False, aplicar=None):
     """So a pagina do dia (23/09/2026 ~20:50, decisao A: "se tudo esta no estado, o banco no Notion e' redundante" — a base
-    Tarefas e o Kanban sairam; o estado e' a unica fonte). Atribui os AUR-N novos, le as caixinhas/opcoes marcadas na
-    pagina e regera a secao. Plano do dia manual: --hoje AUR-N (fica ate a tarefa sair)."""
+    Tarefas e o Kanban sairam; o estado e' a unica fonte). Atribui os ABC-N novos, le as caixinhas/opcoes marcadas na
+    pagina e regera a secao. Plano do dia manual: --hoje ABC-N (fica ate a tarefa sair)."""
     st = s.setdefault('tarefas_notion', {}); ids(s)
     its = _itens_crus(s)
     for c in [c for c in (st.get('plano') or {}) if (its.get(c) or {}).get('status') not in ABERTOS]: st['plano'].pop(c)
@@ -307,13 +307,13 @@ def tick(s, dry=False, aplicar=None):
 
 
 # ---------------- checklist nativo na pagina do dia (23/09/2026, ~19:30) ----------------
-# A tabela vinculada funcionava mas "nao ficou tao bonito quanto era antes" (print do checklist da HAK: caixinha nativa,
-# riscado, codigo em destaque). A secao `## AUR` volta a ser checklist NATIVO, mas GERADO pelo agent a partir da base a
+# A tabela vinculada funcionava mas "nao ficou tao bonito quanto era antes" (print do checklist antigo: caixinha nativa,
+# riscado, codigo em destaque). A secao `## ABC` volta a ser checklist NATIVO, mas GERADO pelo agent a partir da base a
 # cada tick (ninguem reescreve texto): fala + Impedimentos / A fazer / Feito hoje / Aguardando por / Ontem. Marcar a
 # caixinha na pagina = baixa no tick seguinte. Pagina de dia anterior fica congelada (diario). O Kanban fica na base.
 
 def _efetivo(it, plano):
-    """'A fazer' marcado com --hoje (ou "AUR-N hoje" no chat) conta como Fazendo: entra no plano do dia."""
+    """'A fazer' marcado com --hoje (ou "ABC-N hoje" no chat) conta como Fazendo: entra no plano do dia."""
     return 'Fazendo' if it['status'] == 'A fazer' and plano else it['status']
 
 
@@ -380,7 +380,7 @@ LINHA = 140
 
 def detalhe(it, cabe=400):
     """Texto inteiro do item sem repetir o comeco que ja esta no titulo curto; ate ~400 caracteres. Override:
-    --detalhe AUR-N "texto" ("-" = sem detalhe; vazio = automatico). Feito ganha a evidencia da baixa."""
+    --detalhe ABC-N "texto" ("-" = sem detalhe; vazio = automatico). Feito ganha a evidencia da baixa."""
     import re
     evt = f'({it["evidencia"]})' if it.get('status') == 'Feito' and it.get('evidencia') else ''
     def monta(txt):
@@ -416,7 +416,7 @@ def detalhe(it, cabe=400):
 
 
 def render_md(s, data):
-    """Markdown das listas da secao AUR da pagina `data`, a partir dos itens do agent (= linhas da base)."""
+    """Markdown das listas da secao ABC da pagina `data`, a partir dos itens do agent (= linhas da base)."""
     st = s.get('tarefas_notion') or {}; plano = st.get('plano') or {}
     d = datetime.fromisoformat(data).date(); ontem = _dia_util_anterior(d)
     its = itens(s)
@@ -526,7 +526,7 @@ def le_caixinhas(s, tok, pid, aplicar):
         c = interno(s, m.group(1)) if m else None
         if c in abertos and aplicar and aplicar(c, 'Feito'):
             out.append(f'-- {m.group(1)} ({c}) marcada na pagina do dia → baixa no agent')
-    # opcao marcada numa decisao (`AUR-12-B`): uma linha por escolha — agir e depois --acao done N "<opcao>"
+    # opcao marcada numa decisao (`ABC-12-B`): uma linha por escolha — agir e depois --acao done N "<opcao>"
     dec_esc = s['tarefas_notion'].setdefault('dec_escolha', {})
     for b in corpo:
         if b['type'] != 'bulleted_list_item' or not b.get('has_children'): continue
@@ -556,7 +556,7 @@ def le_caixinhas(s, tok, pid, aplicar):
 
 
 def publica_pagina(s, tok, dry=False, aplicar=None):
-    """Gera a secao AUR da pagina do dia a partir da base e republica so quando mudou."""
+    """Gera a secao ABC da pagina do dia a partir da base e republica so quando mudou."""
     from . import daily as dvm
     st = s.setdefault('tarefas_notion', {}); data = dvm.data_daily()
     if G['inicio'] and data < G['inicio']: return []          # antes da virada deste agent, o fluxo antigo publica
@@ -716,7 +716,7 @@ def _palavras(t):
 
 def duplicadas(s, dry=False):
     """(4) Item aberto novo parecido com outro aberto (>= 60% das palavras do menor em comum): avisa uma vez por par.
-    23/09/2026: "Combinar com o colega a virada do GitLab" voltou como p14 pela ata. Juntar: --junta <dup> <fica>."""
+    Caso: uma tarefa ja aberta voltou como item novo pela ata. Juntar: --junta <dup> <fica>."""
     st = s['tarefas_notion']; vistos = set(st.setdefault('dup_avisado', []))
     abertos = [(c, it) for c, it in itens(s).items() if it['status'] in ABERTOS]
     out = []
@@ -727,7 +727,7 @@ def duplicadas(s, dry=False):
             if par in vistos: continue
             w2 = _palavras(i2['curto'] + ' ' + i2['titulo'][:160])
             if not w1 or not w2: continue
-            # duas pendencias da MESMA fonte com conversa/e-mail diferente nao sao a mesma demanda (AUR-46 x AUR-29, 25/09:
+            # duas pendencias da MESMA fonte com conversa/e-mail diferente nao sao a mesma demanda (caso visto:
             # mensagens de dois chats do Teams com o mesmo nome no titulo)
             r1, r2 = i1.get('ref') or '', i2.get('ref') or ''
             if r1 and r2 and r1 != r2 and r1.split(':', 1)[0] == r2.split(':', 1)[0]: continue
@@ -810,11 +810,11 @@ def cli(vg, aplicar):
     sys.argv[:] = [FLAGS.get(x, x) for x in sys.argv]
     s = vg.load_state(); dry = '--dry' in sys.argv
     ids(s)                                      # agent recem-migrado: os <SIGLA>-N nascem aqui para a traducao abaixo
-    for _k in ('--verifica', '--link', '--titulo', '--opcoes', '--prazo'):     # AUR-N -> chave interna
+    for _k in ('--verifica', '--link', '--titulo', '--opcoes', '--prazo'):     # ABC-N -> chave interna
         if _k in sys.argv: _i = sys.argv.index(_k); sys.argv[_i + 1] = interno(s, sys.argv[_i + 1])
     if '--junta' in sys.argv:
         _i = sys.argv.index('--junta'); sys.argv[_i + 1] = interno(s, sys.argv[_i + 1]); sys.argv[_i + 2] = interno(s, sys.argv[_i + 2])
-    if '--id' in sys.argv:                      # --id AUR-12 | a6  -> mostra as duas formas
+    if '--id' in sys.argv:                      # --id ABC-12 | a6  -> mostra as duas formas
         x = sys.argv[sys.argv.index('--id') + 1]; c = interno(s, x); print(c, '=', ids(s).get(c, '?')); vg.save_state(s); sys.exit(0)
     if '--verifica' in sys.argv:                # --verifica aN "comando" (exit 0 = feito; vazio = tira)
         i = sys.argv.index('--verifica'); cod, cmd = sys.argv[i + 1], ' '.join(sys.argv[i + 2:]).strip()
@@ -843,19 +843,19 @@ def cli(vg, aplicar):
         if ops: a['opcoes'] = ops
         else: a.pop('opcoes', None)
         print(cod, 'opcoes ->', [(o['k'], o['rec']) for o in ops])
-    if '--top' in sys.argv:                     # --top AUR-1 AUR-7 (ate 3, na ordem) | --top - (hoje sem top, de proposito)
+    if '--top' in sys.argv:                     # --top ABC-1 ABC-7 (ate 3, na ordem) | --top - (hoje sem top, de proposito)
         i = sys.argv.index('--top'); arg = [x for x in sys.argv[i + 1:] if not x.startswith('--')][:3]
         tt = s.setdefault('tarefas_notion', {}).setdefault('top', {}); hoje = datetime.now(BRT).date().isoformat()
         for k in [k for k in tt if k < hoje]: tt.pop(k)
         tt[hoje] = [] if arg == ['-'] else [interno(s, x) for x in arg]
         print('top de hoje ->', [ids(s).get(c, c) for c in tt[hoje]] or '(vazio)')
-    if '--hoje' in sys.argv:                    # --hoje AUR-N (poe no plano do dia) | --hoje AUR-N - (tira)
+    if '--hoje' in sys.argv:                    # --hoje ABC-N (poe no plano do dia) | --hoje ABC-N - (tira)
         i = sys.argv.index('--hoje'); cod = interno(s, sys.argv[i + 1]); tira = len(sys.argv) > i + 2 and sys.argv[i + 2] == '-'
         pl = s.setdefault('tarefas_notion', {}).setdefault('plano', {})
         if tira: pl.pop(cod, None)
         else: pl[cod] = datetime.now(BRT).date().isoformat()
         print(cod, 'plano ->', 'fora' if tira else 'hoje')
-    if '--detalhe' in sys.argv:                 # --detalhe AUR-N "texto" | "-" (sem) | (nada = automatico)
+    if '--detalhe' in sys.argv:                 # --detalhe ABC-N "texto" | "-" (sem) | (nada = automatico)
         i = sys.argv.index('--detalhe'); cod = interno(s, sys.argv[i + 1]); t = ' '.join(sys.argv[i + 2:]).strip()
         dd = s.setdefault('tarefas_notion', {}).setdefault('detalhes', {})
         if t: dd[cod] = t

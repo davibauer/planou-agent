@@ -96,8 +96,8 @@ def rascunho_tick(s):
     vistos = d.get('ev_itens') if escrito_hoje else None
     if not escrito_hoje and not itens:
         # Dia quieto tambem tem daily: sem esta cobranca, um dia sem nada nas fontes nunca dispara o rascunho e a
-        # secao da empresa simplesmente NAO APARECE na pagina do dia seguinte (22/09/2026: a pagina 2026-09-23 tinha
-        # HAK e nao tinha BRV, e o usuario perguntou por que). Pendente/Aguardando existem mesmo em dia parado.
+        # secao da empresa simplesmente NAO APARECE na pagina do dia seguinte (a pagina do dia seguinte tinha
+        # a secao de uma empresa e nao a de outra, e o usuario perguntou por que). Pendente/Aguardando existem mesmo em dia parado.
         a = _agora()
         if not (_dia_util(a) and a.hour >= HORA_RASCUNHO): return False
         print('== DAILY (rascunho ainda nao escrito: nenhuma evidencia hoje nas fontes — escrever com o que saiu da '
@@ -308,7 +308,7 @@ def cli_acao(args, s, save_state):
 def decisoes_abertas(s):
     return [a for a in acoes(s) if a['status'] == 'aberta' and a['balde'] == 'decisao']
 
-SIGLA = None   # cada agent define dv.SIGLA = 'AUR'|'TKB'|'BRV'|'HAK' depois do import: escopo das caixinhas na pagina do mes
+SIGLA = None   # cada agent define dv.SIGLA = 'ABC'|'XYZ'|'DEF' depois do import: escopo das caixinhas na pagina do mes
 
 def imprime_gate_decisoes(s):
     """Decisoes abertas: le as caixinhas marcadas na pagina do mes no Notion (decisoes_notion.py, precisa do token);

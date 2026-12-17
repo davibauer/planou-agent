@@ -15,7 +15,7 @@ A pasta e' compartilhada por todos os clientes. Duas regras de dono:
   - dentro de uma agenda: dois eventos pegam o mesmo video -> fica o de maior interseccao;
   - entre agents: cada um registra a interseccao em DONOS (~/.config/watch-core/data/recording_owners.json), com o
     nome canonico do agent (os nomes antigos gravados antes — acme, acmecorp — contam como o mesmo agent);
-    o agent com interseccao MENOR que a de outro larga o video em silencio (23/09/2026: a daily de um cliente
+    o agent com interseccao MENOR que a de outro larga o video em silencio (a daily de um cliente
     09:46-10:00 foi tomada pela reuniao recorrente de outro cliente das 10:00 porque so aquele agent olhava gravacoes).
 
 Video AINDA SENDO GRAVADO ou MOVIDO nunca e' aberto, transcrito nem arquivado (PLN0245): "estavel" = tamanho e mtime
@@ -337,7 +337,7 @@ def _palavras(t):
 
 def mesmo_assunto(sufixo, titulo):
     """O nome dado ao video depois da ata (livre: 'Daily Cliente') combina com o titulo do evento
-    ('Daily - eRegulatorio [Portal Cliente]')? Basta uma palavra significativa em comum; titulo generico nao filtra."""
+    ('Daily - Projeto A [Cliente B]')? Basta uma palavra significativa em comum; titulo generico nao filtra."""
     tl = ' '.join(sorted(_palavras(titulo)))
     if not titulo or GENERICO.match(re.sub(r'\s+', ' ', (titulo or '').strip().lower().replace('ã', 'a'))): return True
     return bool(_palavras(sufixo) & _palavras(titulo)) or not tl
@@ -347,10 +347,10 @@ def casa(ev, v):
     """O video cruza o evento? Sem duracao (gravando), assume que segue ate agora."""
     ini = datetime.fromisoformat(ev['ini']); fim = datetime.fromisoformat(ev['fim'])
     v_ini = v['ini']; v_fim = v_ini + timedelta(seconds=v['dur']) if v['dur'] else datetime.now(timezone.utc)
-    # precisa cruzar pelo menos SOBREPOSICAO_MIN do evento: 23/09/2026 a daily de um cliente (09:46-10:00:29)
+    # precisa cruzar pelo menos SOBREPOSICAO_MIN do evento: a daily de um cliente (09:46-10:00:29)
     # casou com a reuniao recorrente de outro cliente (10:00) por 29 s de sobra no fim do video
     # video ja batizado com o nome de OUTRA reuniao (a ata saiu por outro agent/agenda) nao e' deste evento:
-    # 23/09/2026 a ata de uma call (10:29) casava com a reuniao recorrente de outro cliente (10:00-11:00)
+    # a ata de uma call (10:29) casava com a reuniao recorrente de outro cliente (10:00-11:00)
     if len(v['stem']) > TS_LEN and not mesmo_assunto(v['stem'][TS_LEN + 3:], ev.get('titulo')): return False
     return v_ini >= ini - ANTES_MAX and v_ini <= fim and v_fim >= ini + min(SOBREPOSICAO_MIN, (fim - ini) / 2)
 

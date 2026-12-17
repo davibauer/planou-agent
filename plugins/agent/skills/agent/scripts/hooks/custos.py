@@ -7,8 +7,8 @@ wakes up (tick triage) and the work the user asks for. So cost is attributed per
   - a turn starts at a user entry that is not only tool results (a prompt, a background-task notification, a wakeup);
   - a turn whose opening text matches one of `gatilhos_triagem` (the runner's notifications, the fallback wakeup) goes
     to the bucket "triagem" (named "vigia (triagem)" up to 0.18.x: days stored before are read as "triagem");
-  - any other turn goes to the task marked active when it started: `--tarefa HAK-61` (from now on) or
-    `--tarefa HAK-61@14:05` (from that time today); `--tarefa -` closes the current one. No marker = "(sem tarefa)";
+  - any other turn goes to the task marked active when it started: `--tarefa ABC-61` (from now on) or
+    `--tarefa ABC-61@14:05` (from that time today); `--tarefa -` closes the current one. No marker = "(sem tarefa)";
   - a subagent (subagents/agent-*.jsonl next to the session) goes to the task active when it started, unless it was
     assigned one (`--tarefa X --agente <agent id or part of its description>`); its tokens add to the task, its time
     is a separate column (it runs in parallel with the session).

@@ -52,7 +52,7 @@ def fetch(cache, hours=WINDOW_H, ignore=frozenset()):
             c['kind'] = kind; c['points'], c['tags'] = lj.score(c['title']); c['gatekeeper'] = lj.title_ok(c['title'])
             out.append(c)
         time.sleep(1)
-    # the same job posted per city (Chainlink does this): one line, with the count of locations
+    # the same job posted per city (some companies do this): one line, with the count of locations
     dedup = {}
     for c in out:
         k = (c['title'].lower(), c['company'].lower())

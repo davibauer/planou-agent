@@ -44,7 +44,7 @@ def _get(url):
     with urllib.request.urlopen(req, timeout=40) as r: return json.load(r)
 
 def norm(name):
-    """'Thunders Tecnologia Ltda.' -> 'THUNDERS TECNOLOGIA' (no accents, punctuation or company-type suffix)."""
+    """'Acme Tecnologia Ltda.' -> 'ACME TECNOLOGIA' (no accents, punctuation or company-type suffix)."""
     t = unicodedata.normalize('NFKD', name or '').encode('ascii', 'ignore').decode().upper()
     t = re.sub(r'[^A-Z0-9/ ]', ' ', t)
     return re.sub(r'\s+', ' ', SUFFIX.sub(' ', t)).strip()

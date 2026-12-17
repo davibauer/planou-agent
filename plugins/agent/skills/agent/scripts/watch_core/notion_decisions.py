@@ -38,9 +38,9 @@ def _filhos(bid, tok):
         cursor = r['next_cursor']
 
 def marcadas(pagina_id, tok=None, so_codigos=None, empresa=None):
-    """To-dos marcados cujo texto comeca com `aN-X`/`pN-X`. Com `empresa` ('AUR', 'TKB'...), SO dentro das secoes
+    """To-dos marcados cujo texto comeca com `aN-X`/`pN-X`. Com `empresa` ('ABC', 'XYZ'...), SO dentro das secoes
     `## <empresa>` da pagina (ate o proximo heading): os codigos se repetem entre os agents — cada um tem o seu a3/p3 —
-    e um `a3-C` marcado na secao BRV foi lido como resposta do AUR em 21/09/2026. Sem `empresa`, pagina inteira (legado).
+    e um `a3-C` marcado na secao de uma empresa ja foi lido como resposta de outra. Sem `empresa`, pagina inteira (legado).
     Devolve [{'acao': 'a3', 'opcao': 'A', 'texto': ..., 'block': id}]. Percorre um nivel de filhos dos bullets."""
     tok = tok or token()
     if not tok: return None

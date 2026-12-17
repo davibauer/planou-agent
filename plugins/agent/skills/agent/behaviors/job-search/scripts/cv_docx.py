@@ -5,7 +5,7 @@ Publications, Certifications, Languages) in the requested order and swaps only t
 Never invents experience: only reorders/omits existing blocks.
 
   cv_docx.py plan.json "Your Name, Resume, YYYY-MM (Company).docx"   # YYYY-MM = TODAY's year-month, not the base CV's year
-plan: {"base": "<docx with the skeleton>", "sources": {"HAC": "<docx>", "BRV": "<docx>"},
+plan: {"base": "<docx with the skeleton>", "sources": {"ABC": "<docx>", "DEF": "<docx>"},
         "summary": ["para 1", "para 2", ...], "skills": "optional line",
         "experiences": [["A", "Role at Company 1"], ["B", "Role at Company 2"], ...],
         "languages": ["Portuguese (Native)", "English (Professional)", "Spanish (Conversation)"] (optional),

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.7 (2026-12-17)
+- Limpeza de comentários, docstrings e exemplos de teste do repositório público: os exemplos passam a usar nomes e siglas fictícios e os casos são descritos de forma genérica. Nada muda no comportamento.
+
 ## 0.157.6 (2026-12-17)
 - VPN da instância (`vpn.py`): o arquivo da senha em `/run` não reaparece depois de apagado. Quando a gravação é interrompida por um sinal ou passa do limite de tempo, o comando agora espera ela terminar (ou a encerra) antes de apagar o arquivo; antes, uma gravação atrasada podia terminar depois da remoção e deixar a senha para trás (PLN1429).
 - Se a gravação travar a ponto de precisar ser morta (no WSL, também quando só termina com o pedido de encerramento), o comando avisa com `ATENCAO: a gravacao do arquivo da senha ... nao terminou`, com o caminho e o comando para conferir e apagar, e não diz que o arquivo foi apagado.

@@ -146,7 +146,7 @@ def _nome_por_id(uid):
 
 def _encaminhadas(m):
     """Anexos forwardedMessageReference: texto, autor, hora e prints da mensagem original. Sem isto o encaminhamento
-    chegava vazio (25/09/2026: credenciais do Cognito encaminhadas pelo Yanes nao apareceram no tick)."""
+    chegava vazio (a mensagem encaminhada por um colega nao aparecia no tick)."""
     out = []
     for a in m.get("attachments") or []:
         if a.get("contentType") != "forwardedMessageReference": continue

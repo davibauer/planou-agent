@@ -110,7 +110,7 @@ def assemble(a, cfg):
     print('  2. download_file_content(fileId=<id do Doc>, exportMimeType="application/pdf") -> o harness salva o resultado num arquivo')
     print(f'  3. python3 {os.path.abspath(__file__)} {a.id} --pdf <arquivo do resultado> --gdoc <link do Doc>')
 
-# Named technologies a screener checks one by one (26/09/2026, Polanov: the posting named Azure Functions, Service Bus,
+# Named technologies a screener checks one by one (one posting named Azure Functions, Service Bus,
 # Data Factory, PostgreSQL, Cosmos DB and Snowflake, and the CV cited none of them). Finer than the quick-match vocabulary.
 COVERAGE_EXTRA = [(r'azure functions', 'Azure Functions'), (r'data factory', 'Azure Data Factory'), (r'container apps', 'Azure Container Apps'),
                   (r'app service', 'Azure App Service'), (r'snowflake', 'Snowflake'), (r'databricks', 'Databricks'), (r'bigquery', 'BigQuery'),
