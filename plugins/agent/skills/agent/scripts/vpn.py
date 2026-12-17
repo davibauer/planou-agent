@@ -10,6 +10,9 @@
                                                and the session asks the person on Planou, then runs `up --otp-stdin`
                                                with the code on the standard input (in a terminal, `up` asks hidden).
                                                One attempt per call, never a retry loop (a gateway locks the account).
+                                               One `up` at a time per instance (a lock in its cache folder): a second
+                                               one waits for the first and then answers "ja conectada", without a
+                                               second attempt, delivery or 2FA code.
   vpn [--agent NOME] down                      disconnects; only by hand, never by itself (another worker may be using it)
 
 The instance declares its VPN in the "vpn" object of its config.json (edited on the machine only):
@@ -20,6 +23,8 @@ The instance declares its VPN in the "vpn" object of its config.json (edited on 
     servercert    pin of the server certificate (openconnect's --servercert), when the server sends no full chain
     credentials   {"user": "<credencial>", "password": "<credencial>"}: id, slug or name on Planou's vault
     fallback_env  a local env file (0600) with the user and the password, used while the vault has no such credential
+                  (NAME=value; one pair of quotes around the value is not part of it, as in a shell: '...' as written,
+                  "..." with a backslash before a backslash, ", $ or ` dropped; without quotes, as written)
     fallback_keys {"user": "VPN_USER", "password": "VPN_PASS"}: the names in that file (these are the defaults)
     otp           "never" (default), "always" (the server always asks: no attempt without the code) or "on_challenge"
                   (tries with the password; when the log matches `challenge`, exit 10)
@@ -27,8 +32,9 @@ The instance declares its VPN in the "vpn" object of its config.json (edited on 
     interface     the tunnel interface, given to openconnect (default: vpn-<8 hex digits of the instance name>, one per
                   instance, so the VPN of one company is never taken for the VPN of another)
     unit          the systemd unit (default agent-vpn-<instance>); connected = the interface exists and the unit is active
-    root          "wsl" (wsl.exe -u root, the default under WSL) or "sudo" (sudo -n, the default elsewhere)
-    wait_s        how long to wait for the interface (default 25)
+    root          "wsl" (wsl.exe -u root, the default under WSL; needs WSL_DISTRO_NAME in the environment, else exit
+                  12) or "sudo" (sudo -n, the default elsewhere)
+    wait_s        how long to wait for the interface (default 25); the wait ends early when the unit is gone
   kind "manual": the client belongs to the person (a ZTNA or a VPN client on Windows); this command only looks
     status        the command (a list, no shell) that tells the state; its output is never printed
     connected     regex that the output of `status` matches when connected
@@ -37,16 +43,19 @@ The instance declares its VPN in the "vpn" object of its config.json (edited on 
   client          the name of the program the VPN needs (for the person and for the restore check)
 
 The password goes from memory to a root-only file on /run that the unit reads and that is removed as soon as the
-tunnel is up or failed, also when this command is stopped by a signal; the code goes the same way. Neither goes to an
-argument, this command's output, a log or Planou. What the server logs on a failure is printed without the lines
-that name a password, a token or a cookie and with the user and the password masked.
+tunnel is up or failed, also when this command is stopped by a signal (one that comes during the removal does not
+skip it); the code goes the same way. The removal is checked: when it fails, the command says so, with the path.
+Neither goes to an argument, this command's output, a log or Planou. What the server logs on a failure is printed
+without the lines that name a password, a token or a cookie and with the user, the password and the code masked, also
+in base64 and URL-encoded (the forms of the vault's mask, cofre.mask_pairs).
 
-Exit: 0 connected (status, up) or disconnected (down); 1 not connected; 2 usage or config; 10 the server needs the 2FA
-code; 11 the person has to act (manual client, or a refused code); 12 a program is missing or root is not available;
+Exit: 0 connected (status, up) or disconnected (down); 1 not connected (also: another `up` of the instance still
+running past the wait); 2 usage or config; 10 the server needs the 2FA code; 11 the person has to act (manual client,
+or a refused code); 12 a program is missing or root is not available (root "wsl" without WSL_DISTRO_NAME included);
 13 no credential (neither on the vault nor in the local file) or a credential with a line break or a null byte in it;
-129 or 143 stopped by SIGHUP or SIGTERM (the password file is removed first).
+129, 130 or 143 stopped by SIGHUP, SIGINT or SIGTERM (the password file is removed first).
 """
-import argparse, getpass, hashlib, json, os, re, shutil, signal, stat, subprocess, sys, time
+import argparse, contextlib, fcntl, getpass, hashlib, json, os, re, shutil, signal, stat, subprocess, sys, time
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 if SCRIPTS not in sys.path: sys.path.insert(0, SCRIPTS)
@@ -73,7 +82,9 @@ OPENCONNECT = ('openconnect', '/usr/sbin/openconnect', '/usr/local/sbin/openconn
 VPNC_SCRIPTS = ('/usr/share/vpnc-scripts/vpnc-script', '/etc/vpnc/vpnc-script')
 CMD_TIMEOUT_S = 30
 LOG_LINES, LOG_SHOWN = 40, 15
-SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+LOCK_NAME, LOCK_POLL_S = 'vpn-up.lock', 0.2
+DEAD_PROBES = 2          # the unit seen gone this many times in a row ends the wait (one odd answer does not)
 EXIT_OFF, EXIT_USAGE, EXIT_OTP, EXIT_PERSON, EXIT_PROGRAM, EXIT_CREDENTIAL = 1, 2, 10, 11, 12, 13
 
 
@@ -193,6 +204,12 @@ def _unit_active(unit):
     return _run(['systemctl', 'is-active', '--quiet', unit])[0] == 0
 
 
+def _unit_gone(unit):
+    """systemd says the unit is not running (failed, inactive or collected). A question that got no answer (systemctl
+    missing or past the timeout) is not a "gone"."""
+    return _run(['systemctl', 'is-active', '--quiet', unit])[0] not in (0, 124, 126, 127)
+
+
 def _sleep(s): time.sleep(s)
 
 
@@ -212,7 +229,12 @@ def _is_wsl(): return bool(os.environ.get('WSL_DISTRO_NAME')) and bool(shutil.wh
 def asroot(v):
     """The prefix that runs a command as root: wsl.exe -u root under WSL (no password), else sudo -n (never asks)."""
     mode = v.c.get('root') or ('wsl' if _is_wsl() else 'sudo')
-    if mode == 'wsl': return ['wsl.exe', '-d', os.environ.get('WSL_DISTRO_NAME') or 'Ubuntu', '-u', 'root', '-e']
+    if mode == 'wsl':
+        distro = os.environ.get('WSL_DISTRO_NAME')
+        if not distro:          # never a guessed distro: root would run somewhere else
+            raise Stop(EXIT_PROGRAM, f'{v.label()}: root "wsl" sem WSL_DISTRO_NAME no ambiente (o comando nao esta rodando '
+                                     f'dentro do WSL, ou o ambiente veio sem a variavel): nao sei em qual distro rodar como root')
+        return ['wsl.exe', '-d', distro, '-u', 'root', '-e']
     return ['sudo', '-n']
 
 
@@ -253,6 +275,16 @@ def _from_vault(v, refs, task):
     return got, why
 
 
+def _unquote(val):
+    """The value of a line of the env file. One pair of quotes around it is not part of it, as a shell would read the
+    line: '...' as written; in "..." a backslash before \\, ", $ or ` goes. Only a matching pair counts (a value that
+    just ends in a quote keeps it). Without the pair, the value as written."""
+    s = val.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in '"\'':
+        return re.sub(r'\\([\\"$`])', r'\1', s[1:-1]) if s[0] == '"' else s[1:-1]
+    return val
+
+
 def _from_file(v, wanted):
     """The values of the local env file (0600 or 0400), by the names of fallback_keys; {} without the file."""
     path = v.c.get('fallback_env')
@@ -269,10 +301,10 @@ def _from_file(v, wanted):
     try:
         with open(path, encoding='utf-8', errors='surrogateescape') as f:
             for line in f:
-                key, sep, val = line.rstrip('\n').partition('=')
+                key, sep, val = line.rstrip('\r\n').partition('=')
                 for k in wanted:
                     if sep and key.strip() == names[k]:
-                        out[k] = val.strip().strip('"\'') if k == 'user' else val
+                        out[k] = _unquote(val).strip() if k == 'user' else _unquote(val)
     except OSError:
         return {}
     return {k: x for k, x in out.items() if x}
@@ -342,13 +374,26 @@ def need_otp(v):
     return EXIT_OTP
 
 
+def _forms(secret):
+    """A secret as a log may show it: as is and, by the vault's own mask (cofre.mask_pairs), in base64 and URL-encoded."""
+    forms = {secret} if len(secret) >= 3 else set()
+    try:
+        import cofre
+        forms.update(f.decode('utf-8', 'surrogateescape')
+                     for f, _repl in cofre.mask_pairs('vpn', secret.encode('utf-8', 'surrogateescape')))
+    except Exception:           # cofre did not import on this computer: the value as is is still masked
+        pass
+    return forms
+
+
 def scrub(text, secrets):
-    """The log of a failed connection without the lines that name a secret and with the values masked."""
+    """The log of a failed connection without the lines that name a secret and with the values masked, in every form
+    of _forms (the longest first: a form inside another never leaves a piece behind)."""
+    forms = sorted({f for s in secrets if s for f in _forms(s)}, key=len, reverse=True)
     out = []
     for line in text.splitlines():
         if SENSITIVE.search(line): continue
-        for s in secrets:
-            if s and len(s) >= 3: line = line.replace(s, '[oculto]')
+        for f in forms: line = line.replace(f, '[oculto]')
         out.append(line)
     return out
 
@@ -359,7 +404,60 @@ class _Signalled(Exception):
         self.signum = signum
 
 
-def _raise_signal(signum, _frame): raise _Signalled(signum)
+class _Guard:
+    """The handler of SIGNALS while the password file may exist. The first signal is kept (signum). It raises
+    _Signalled once, and only while armed (the block that writes the file and waits): a signal that comes later, when
+    the removal is about to run or running, is only kept, so nothing skips the removal."""
+    def __init__(self): self.armed, self.signum = False, None
+
+    def __call__(self, signum, _frame):
+        if self.signum is None: self.signum = signum
+        if self.armed:
+            self.armed = False
+            raise _Signalled(signum)
+
+
+def remove_infile(v, root):
+    """Removes the password file as root and checks that it worked (one more try when it did not); says so when the
+    file may still be there. True when removed."""
+    code = None
+    for _ in range(2):
+        code, _out = _run(root + ['rm', '-f', v.infile])
+        if code == 0: return True
+    say(f'{v.label()}: ATENCAO: nao consegui apagar o arquivo da senha ({v.infile}; o rm saiu com {code}). Ele pode ter '
+        f'ficado para tras: avise a pessoa para apagar como root (rm -f {v.infile})')
+    return False
+
+
+def _lock_limit(v): return v.wait_s + 5 * CMD_TIMEOUT_S      # what one `up` may take, with room
+
+
+@contextlib.contextmanager
+def up_lock(v):
+    """One `up` at a time per instance, on any session of this computer: two at once would stop each other's unit and
+    spend two deliveries and two 2FA codes. The second waits here and then finds the VPN connected. The lock is an
+    flock on a file of the instance's cache folder; it goes with the process and no child inherits it."""
+    path = os.path.join(v.root_dir, 'cache', LOCK_NAME)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        raise Stop(EXIT_PROGRAM, f'{v.label()}: nao consegui abrir a trava do up ({type(e).__name__})') from None
+    try:
+        deadline, told = time.monotonic() + _lock_limit(v), False
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise Stop(EXIT_OFF, f'{v.label()}: outro `up` desta instancia ainda esta em andamento neste computador; '
+                                         f'nao tentei conectar (nao repita agora: confira depois com status)') from None
+                if not told:
+                    say(f'{v.label()}: outro `up` desta instancia em andamento; esperando ele terminar'); told = True
+                time.sleep(LOCK_POLL_S)
+        yield
+    finally:
+        os.close(fd)
 
 
 def up_openconnect(v, a):
@@ -368,9 +466,9 @@ def up_openconnect(v, a):
     program = _which(OPENCONNECT)
     if not program:
         raise Stop(EXIT_PROGRAM, f'{v.label()}: falta o openconnect neste computador (sudo apt install openconnect)')
+    root = asroot(v)                # exit 12 here (root "wsl" without its distro) comes before any code is asked
     otp = read_otp(v, a)
     if v.otp == 'always' and not otp: return need_otp(v)       # the server always asks: no attempt without the code
-    root = asroot(v)
     code, out = _run(root + ['true'])       # before the vault: a delivery is not spent on a computer without root
     if code != 0:
         raise Stop(EXIT_PROGRAM, f'{v.label()}: nao consegui rodar como root ({root[0]}): ' + ' | '.join(scrub(out, []))[:300])
@@ -381,34 +479,40 @@ def up_openconnect(v, a):
     script = _which(VPNC_SCRIPTS)
     if script: argv += [f'--script={script}']
     argv.append(v.c['server'])
-    secrets = [password, otp or '']
-    since, stopped = None, None
-    before = {s: signal.signal(s, _raise_signal) for s in SIGNALS}     # SIGTERM, SIGHUP: the password file goes first
+    secrets = [password, otp or '', user, f'{user}:{password}']        # the pair: what a Basic header carries in base64
+    since, guard = None, _Guard()
+    before = {s: signal.signal(s, guard) for s in SIGNALS}      # SIGTERM, SIGHUP, SIGINT: the password file goes first
     try:
         try:
-            _run(root + ['systemctl', 'stop', v.unit]); _run(root + ['systemctl', 'reset-failed', v.unit])
-            since = _now()                  # the log read below is the one of this attempt, never of an earlier one
-            code, out = _run(root + ['sh', '-c', 'umask 077; cat > "$1"', 'sh', v.infile],
-                             input=(password + '\n' + (otp + '\n' if otp else '')).encode('utf-8', 'surrogateescape'))
-            if code != 0:
-                raise Stop(EXIT_PROGRAM, f'{v.label()}: nao consegui gravar como root ({root[0]}): ' + ' | '.join(scrub(out, secrets))[:300])
-            code, out = _run(root + ['systemd-run', '--quiet', f'--unit={v.unit}', '--collect', '-p',
-                                     f'StandardInput=file:{v.infile}'] + argv)
-            if code != 0:
-                raise Stop(EXIT_PROGRAM, f'{v.label()}: o systemd-run nao subiu a unit {v.unit}: ' + ' | '.join(scrub(out, secrets))[:300])
-            waited = 0
-            while not connected(v) and waited < v.wait_s:
-                _sleep(1); waited += 1
-        except _Signalled as e:
-            stopped = e.signum
-        finally:
-            for s in SIGNALS: signal.signal(s, signal.SIG_IGN)         # nothing stops the removal
-            _run(root + ['rm', '-f', v.infile])
+            try:
+                guard.armed = True
+                if guard.signum is not None: raise _Signalled(guard.signum)    # it came before the block was armed
+                _run(root + ['systemctl', 'stop', v.unit]); _run(root + ['systemctl', 'reset-failed', v.unit])
+                since = _now()              # the log read below is the one of this attempt, never of an earlier one
+                code, out = _run(root + ['sh', '-c', 'umask 077; cat > "$1"', 'sh', v.infile],
+                                 input=(password + '\n' + (otp + '\n' if otp else '')).encode('utf-8', 'surrogateescape'))
+                if code != 0:
+                    raise Stop(EXIT_PROGRAM, f'{v.label()}: nao consegui gravar como root ({root[0]}): ' + ' | '.join(scrub(out, secrets))[:300])
+                code, out = _run(root + ['systemd-run', '--quiet', f'--unit={v.unit}', '--collect', '-p',
+                                         f'StandardInput=file:{v.infile}'] + argv)
+                if code != 0:
+                    raise Stop(EXIT_PROGRAM, f'{v.label()}: o systemd-run nao subiu a unit {v.unit}: ' + ' | '.join(scrub(out, secrets))[:300])
+                waited = gone = 0
+                while not connected(v) and waited < v.wait_s:
+                    gone = gone + 1 if _unit_gone(v.unit) else 0
+                    if gone >= DEAD_PROBES: break           # openconnect already ended: nothing left to wait for
+                    _sleep(1); waited += 1
+            finally:
+                guard.armed = False         # from here on a signal is only kept (the handler disarms itself when it raises)
+        except _Signalled:
+            pass
     finally:
+        for s in SIGNALS: signal.signal(s, signal.SIG_IGN)     # the rm is a child: a Ctrl-C of the terminal reaches it too
+        removed = remove_infile(v, root)
         for s, old in before.items(): signal.signal(s, old)
-    if stopped is not None:
-        say(f'{v.label()}: interrompido por sinal; o arquivo da senha foi apagado')
-        return 128 + stopped
+    if guard.signum is not None:
+        say(f'{v.label()}: interrompido por sinal' + ('; o arquivo da senha foi apagado' if removed else ''))
+        return 128 + guard.signum
     if connected(v):
         print(f'{v.label()}: conectada'); return 0
     _code, log = _run(root + ['journalctl', '-u', v.unit, f'--since=@{since}', '-n', str(LOG_LINES), '--no-pager', '-o', 'cat'])
@@ -417,7 +521,7 @@ def up_openconnect(v, a):
         return need_otp(v)
     print(f'{v.label()}: nao conectou' + (' (com o codigo 2FA: nao tente de novo sozinho, avise a pessoa)' if otp
                                           else ' (nao repita: avise a pessoa com as linhas abaixo)') + '. Ultimas linhas do log:')
-    for line in scrub(log, secrets + [user])[-LOG_SHOWN:]: print('  ' + line)
+    for line in scrub(log, secrets)[-LOG_SHOWN:]: print('  ' + line)
     return EXIT_PERSON if otp else EXIT_OFF
 
 
@@ -438,7 +542,8 @@ def up_manual(v, _a):
     return EXIT_PERSON
 
 
-def cmd_up(v, a): return (up_openconnect if v.kind == 'openconnect' else up_manual)(v, a)
+def cmd_up(v, a):
+    with up_lock(v): return (up_openconnect if v.kind == 'openconnect' else up_manual)(v, a)
 
 
 # ---------------------------------------------------------------- down
@@ -447,7 +552,7 @@ def cmd_down(v, _a):
     if v.kind == 'openconnect':
         root = asroot(v)
         _run(root + ['systemctl', 'stop', v.unit]); _run(root + ['systemctl', 'reset-failed', v.unit])
-        _run(root + ['rm', '-f', v.infile])
+        remove_infile(v, root)
     elif v.c.get('down'):
         _run(v.c['down'])
     else:

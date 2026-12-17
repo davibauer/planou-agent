@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.157.4 (2026-12-17)
+- VPN da instância (`vpn.py`): dois `up` da mesma instância ao mesmo tempo viram uma tentativa só. O segundo espera o primeiro e responde que já está conectada, sem gastar outra entrega do cofre nem outro código 2FA (PLN1284).
+- O `up` para de esperar assim que a unit morre: a falha aparece na hora, com o log, em vez de depois do tempo todo.
+- O arquivo da senha em `/run` não fica para trás: um sinal que chega durante a limpeza (inclusive Ctrl-C) não pula a remoção, e o comando confere se a remoção deu certo. Se não deu, diz `ATENCAO: nao consegui apagar o arquivo da senha`, com o caminho.
+- No log de uma falha, usuário, senha e código saem mascarados também nas formas base64 e URL.
+- `root: "wsl"` sem `WSL_DISTRO_NAME` no ambiente sai com 12, antes de pedir código ou entrega, em vez de tentar numa distro adivinhada.
+- Senha entre aspas no arquivo local (`VPN_PASS="senha com espaço"`) passa a valer sem as aspas; valor com espaço ou caractere especial não quebra.
+
 ## 0.157.3 (2026-12-16)
 - Testes: `test_runner_lock` não falha mais quando o relógio de parede do computador da CI recua (PLN1421). A espera dos testes do runner único (`until`, em `tools/runner_lock_case.py`) tirava o prazo de 30 s do relógio de parede: calculado com o relógio recuado uns 35 s, o prazo já estava vencido quando o relógio voltava, e o teste desistia em 1 a 2 s com o runner subindo ("the runner never came up"). O prazo passou ao relógio monotônico. O `runner.sh` não tinha defeito: a trava e o `stop` esperam por contagem de voltas, não pelo relógio.
 - Testes: as outras esperas e medidas de duração que ainda usavam o relógio de parede passaram ao monotônico (`test_employee_window`, `test_bench_harness`, `test_meeting_copilot`, `test_meeting_copilot_hook`, `test_provisioner_pair_input` e `test_rollout`). Os horários que o teste entrega ao código (próximo tick, data de arquivo) seguem no relógio de parede.

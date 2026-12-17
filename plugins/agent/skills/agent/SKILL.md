@@ -67,7 +67,10 @@ Sem instância (`/agent` sozinho): `python3 $S/scripts/agent.py` lista as instâ
   e, desconectada, `... up`. Saída 0 = conectou sozinha, seguir. Saída 1 no `up` = não conectou: não repetir o `up`
   (o servidor pode travar a conta); avisar a pessoa pelo Planou com as linhas do log que o comando mostrou (já sem
   segredo) e seguir com as outras fontes. Saída 12 ou 13 = falta programa, root ou credencial neste computador: avisar
-  do mesmo jeito, com a frase do comando. Saída 10 = o servidor pede o código 2FA: pedir à pessoa
+  do mesmo jeito, com a frase do comando. Dois `up` da mesma instância ao mesmo tempo viram uma tentativa só: o segundo
+  espera o primeiro e responde `ja conectada` (PLN1284); se o primeiro passar do tempo, o segundo sai com 1 sem tentar:
+  não repetir, conferir depois com `status`. Linha `ATENCAO: nao consegui apagar o arquivo da senha`, com qualquer
+  saída = avisar a pessoa pelo Planou com a frase (ela diz o arquivo e o comando). Saída 10 = o servidor pede o código 2FA: pedir à pessoa
   pelo Planou (`$PL pergunta`, dizendo de qual VPN é o código) e, com a resposta, `printf '%s\n' <código> | python3
   $S/scripts/vpn.py --agent <instância> up --otp-stdin`; o código nunca vai para arquivo, nota, memória nem argumento
   do `vpn`, e não se tenta duas vezes com o mesmo código. Saída 11 = depende da pessoa (cliente dela desligado, ou código

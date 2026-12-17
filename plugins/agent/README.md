@@ -578,18 +578,29 @@ da instância:
 
 - **`kind: openconnect`** (a VPN roda aqui): o openconnect sobe como unit transitória do systemd (`unit`, padrão
   `agent-vpn-<instância>`), que continua depois do comando. Root por `wsl.exe -u root` no WSL e `sudo -n` fora dele
-  (`root` escolhe). Cada instância tem a própria interface de túnel, passada ao openconnect (`interface`; padrão
+  (`root` escolhe; `root: "wsl"` sem `WSL_DISTRO_NAME` no ambiente sai com 12, sem pedir código nem entrega: o comando
+  não adivinha a distro). Cada instância tem a própria interface de túnel, passada ao openconnect (`interface`; padrão
   `vpn-<8 dígitos tirados do nome da instância>`), e está conectada quando essa interface existe **e** a unit dela está
   ativa: a VPN de uma empresa no ar nunca conta como a de outra. Um túnel que subiu por fora do comando (script antigo,
-  `tun0`) não conta: o primeiro `up` sobe o túnel da instância e, onde o servidor pede 2FA, pede o código.
+  `tun0`) não conta: o primeiro `up` sobe o túnel da instância e, onde o servidor pede 2FA, pede o código. A espera
+  pela interface (`wait_s`) acaba antes quando a unit já morreu: a falha aparece na hora, com o log.
+- **Um `up` por vez em cada instância** (PLN1284): o `up` segura uma trava na pasta `cache/` da instância
+  (`vpn-up.lock`). Um segundo `up` da mesma instância, de outra sessão ou worker, espera o primeiro terminar e responde
+  `ja conectada`, sem outra tentativa, outra entrega do cofre nem outro código 2FA. Se o primeiro não termina no tempo
+  de uma tentativa, o segundo sai com 1 sem tentar. `status` e `down` não esperam a trava.
 - **Credenciais:** usuário e senha vêm do cofre do Planou (`credentials`: id, slug ou nome; uma entrega por
   credencial, com a tarefa em andamento ou `--task`). O que ainda não está no cofre cai no arquivo local
   `fallback_env` (0600; nomes `VPN_USER` e `VPN_PASS`, ou os de `fallback_keys`), com um aviso que diz qual credencial
-  falta no cofre. Sem as duas fontes: saída 13. A quebra de linha no fim de uma credencial é descartada; com quebra de
+  falta no cofre. No arquivo, um par de aspas em volta do valor não faz parte dele, como num shell (`VPN_PASS="senha com
+  espaço"`; aspas simples valem ao pé da letra; nas duplas, a barra antes de `\`, `"`, `$` ou crase sai); sem aspas, o
+  valor vale como está escrito. Sem as duas fontes: saída 13. A quebra de linha no fim de uma credencial é descartada; com quebra de
   linha no meio ou byte nulo, o comando recusa com saída 13, sem mostrar o valor. Sem root neste computador, o comando
   para com saída 12 antes de pedir qualquer entrega ao cofre. A senha vai da memória para um arquivo só do root em
   `/run`, que a unit lê e que é apagado assim que o túnel sobe ou falha, inclusive quando o comando é interrompido
-  (SIGTERM, SIGHUP); nunca vai para argumento, saída, log ou Planou. O usuário vai no argumento `--user` do
+  (SIGTERM, SIGHUP, Ctrl-C; um sinal que chega durante a limpeza não pula a remoção). O comando confere se a remoção
+  deu certo, tenta mais uma vez e, se o arquivo pode ter ficado, diz `ATENCAO: nao consegui apagar o arquivo da
+  senha`, com o caminho: a sessão avisa a pessoa. A senha nunca vai para argumento, saída, log ou Planou; no log de uma
+  falha, usuário, senha e código saem mascarados também em base64 e em URL (as formas da máscara do cofre). O usuário vai no argumento `--user` do
   openconnect (aparece no `ps` do computador).
 - **2FA só quando o servidor pede** (`otp`): `never` (padrão) conecta sozinho; `always` é o servidor que sempre pede
   código (sem o código não há tentativa nem entrega do cofre); `on_challenge` tenta com a senha e, se o log do
@@ -604,9 +615,10 @@ da instância:
   `down` aceitam um comando (lista) quando o cliente deixa ligar sem a pessoa.
 - **`down` só a pedido:** a VPN pode estar em uso por outro worker; nada desliga sozinho.
 - **Saídas:** 0 conectada (ou desligada, no `down`); 1 desconectada (no `up`: não conectou, com as últimas linhas do
-  log só desta tentativa, sem segredo; a sessão não repete e avisa a pessoa); 2 uso ou config; 10 falta o código 2FA;
-  11 depende da pessoa; 12 falta um programa (openconnect, o comando de estado) ou o root; 13 sem credencial, ou
-  credencial com quebra de linha no meio.
+  log só desta tentativa, sem segredo, ou outro `up` da instância ainda em andamento; a sessão não repete e avisa a
+  pessoa); 2 uso ou config; 10 falta o código 2FA; 11 depende da pessoa; 12 falta um programa (openconnect, o comando
+  de estado), o root ou o `WSL_DISTRO_NAME` do root `wsl`; 13 sem credencial, ou credencial com quebra de linha no
+  meio; 129, 130 ou 143 interrompido por sinal (o arquivo da senha é apagado antes).
 - **Outro computador:** o bloco `vpn` vai com a instância no export; o inventário (`--export --dry`) mostra só as
   chaves do bloco, nunca os valores. `client` nomeia o programa que o computador novo precisa ter, para a pessoa: a
   checagem de programas do restore ainda não lê esta chave.
