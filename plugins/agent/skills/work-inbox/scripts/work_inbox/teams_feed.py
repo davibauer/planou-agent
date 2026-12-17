@@ -11,7 +11,7 @@ Uso:
 
 Pasta: env TEAMS_FEED_DIR, senao o primeiro que existir em CANDIDATOS.
 """
-import re, argparse, glob, html, json, os, re, sys, time
+import argparse, glob, html, json, os, re, sys, time
 from datetime import datetime, timedelta, timezone
 
 CANDIDATOS = [
@@ -26,13 +26,99 @@ def pasta():
             return p
     sys.exit("Pasta do feed nao encontrada. Defina TEAMS_FEED_DIR ou crie /TeamsFeed no OneDrive sincronizado.")
 
+# <a href=...>label</a>, read in one pass (the HTML is the sender's: every step below is linear in its size)
+_A = re.compile(r"<a(?=[\s/>])|</a\s*>", re.I)
+# one piece of the opening tag: its end (>) or one attribute, name[=value] with the value double-quoted, single-quoted or bare
+_ATRIBUTO = re.compile(r"""[\s/]*(?:(>)|([^\s/>][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?)""")
+
+_QUEBRA = re.compile(r"<br\s*/?>|</p>|</div>", re.I)
+
+def _abre(t, pos):
+    """The opening tag whose '<a' ends at pos: (href, end of the tag); (None, None) when the tag never closes. The first
+    attribute named exactly href is the address: data-href, or an 'href=' inside the value of another one, is not."""
+    href = None
+    while True:
+        m = _ATRIBUTO.match(t, pos)
+        if not m or m.end() == pos:
+            return None, None
+        pos = m.end()
+        if m.group(1):
+            return href or "", pos
+        if href is None and m.group(2).lower() == "href":
+            href = next((g for g in m.group(3, 4, 5) if g is not None), "")
+
+def _ancoras(t):
+    """(start, end, href, label HTML) of each <a ...>: the label goes up to its </a>; when the anchor is never closed, up
+    to the end of its line or paragraph, to the next <a or to the end of the body, whichever comes first."""
+    out, aberta, pos = [], None, 0
+    def solta(ate):
+        q = _QUEBRA.search(t, aberta[2], ate)
+        fim = q.start() if q else ate
+        out.append((aberta[0], fim, aberta[1], t[aberta[2]:fim]))
+    while True:
+        m = _A.search(t, pos)
+        if not m:
+            break
+        if m.group().startswith("</"):
+            if aberta:
+                out.append((aberta[0], m.end(), aberta[1], t[aberta[2]:m.start()]))
+                aberta = None
+            pos = m.end()
+            continue
+        href, fim = _abre(t, m.end())
+        if fim is None:
+            break                                      # a tag with no end: nothing after it is read as an anchor
+        if aberta:
+            solta(m.start())
+        aberta, pos = (m.start(), href, fim), fim
+    if aberta:
+        solta(m.start() if m else len(t))
+    return out
+
+def _sem_tags(t):
+    """re.sub('<[^>]+>', '', t) without rescanning to the end at every '<' when no '>' follows: no tag ends after the last '>'."""
+    corte = t.rfind(">") + 1
+    return re.sub(r"<[^>]+>", "", t[:corte]) + t[corte:]
+
+def _endereco(href):
+    """The href as an address, http(s) only and with the scheme in lower case (the shared-material index matches
+    https?:// as written); None for mailto:, javascript:, tel:, #anchor or an address with a space in it."""
+    href = html.unescape(href or "").strip()
+    m = re.match(r"(https?://)\S+$", href, re.I)
+    return m.group(1).lower() + href[m.end(1):] if m else None
+
+def _sem_esquema(u):
+    return re.sub(r"^(https?://)?(www\.)?", "", u.strip().lower()).rstrip("/")
+
+def _ancora(href, dentro):
+    """A linked text keeps its address: 'label (https://...)'. A label that already is (or carries) the address is not
+    repeated. href comes from _endereco. Returns HTML: the caller strips the tags and unescapes afterwards."""
+    url = html.escape(href, quote=False)
+    rotulo = html.unescape(_sem_tags(dentro)).strip()
+    if not rotulo or _sem_esquema(rotulo) == _sem_esquema(href):
+        return url                                     # the label is the address (maybe without the scheme): once, complete
+    if re.fullmatch(r"(https?://|www\.)\S+(…|\.\.\.)", rotulo, re.I):
+        return url                                     # the label is the address cut short
+    if href in rotulo:
+        return dentro
+    corpo = dentro.rstrip()
+    return f"{corpo} ({url}){dentro[len(corpo):]}"
+
 def texto(body):
-    if body.get("plainTextContent"):
-        return body["plainTextContent"].strip()
     t = body.get("content") or ""
-    if (body.get("contentType") or "").lower() == "html":
-        t = re.sub(r"<br\s*/?>|</p>|</div>", "\n", t, flags=re.I)
-        t = re.sub(r"<[^>]+>", "", t)
+    eh_html = (body.get("contentType") or "").lower() == "html"
+    ancoras = [(i, f, _endereco(h), d) for i, f, h, d in _ancoras(t)] if eh_html else []
+    # the plain text of the feed has no href: a body with a linked text goes by the HTML, so the address survives
+    if body.get("plainTextContent") and not any(h for _, _, h, _ in ancoras):
+        return body["plainTextContent"].strip()
+    if eh_html:
+        partes, pos = [], 0
+        for i, f, href, dentro in ancoras:
+            partes += [t[pos:i], _ancora(href, dentro) if href else dentro]
+            pos = f
+        t = "".join(partes) + t[pos:]
+        t = _QUEBRA.sub("\n", t)
+        t = _sem_tags(t)
         t = html.unescape(t)
     return re.sub(r"\n{3,}", "\n\n", t).strip()
 
