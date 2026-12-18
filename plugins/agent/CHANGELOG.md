@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.12 (2026-12-18)
+- Os testes do job-scout deixam de zerar o `time.sleep` do processo inteiro: o patch vale só enquanto o arquivo roda e o original volta no fim.
+
 ## 0.157.11 (2026-12-18)
 - Os testes do plugin rodam juntos no mesmo processo sem conflito de módulos.
 
