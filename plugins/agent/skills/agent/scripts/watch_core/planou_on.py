@@ -23,7 +23,8 @@ Rules:
 The switch is the computer's: it holds for every agent here that has a "planou" block and its key.
 
 From a script (the join of Planou after a restore, which goes through none of the calls above):
-  python3 <skill agent>/scripts/watch_core/planou_on.py [--base-url URL]     the lines on stdout, always exit 0
+  python3 <skill agent>/scripts/watch_core/planou_on.py [--base-url URL]     the lines on stdout; exit 0 when Planou is on or was left off on purpose
+    ("enabled": false kept), 1 when it could not be turned on (unreadable file, a failure), 2 for a wrong use
 """
 import ipaddress, json, os, sys, urllib.parse
 
@@ -39,11 +40,17 @@ def ensure(base_url=None, authoritative=False):
     None when the caller does not know one it can trust (then only "enabled" may be written). `authoritative`: the
     address is the one this computer must use whatever is written (the move of `--receive`: the employee came through
     it), so another one is replaced, never kept with a warning."""
+    return run(base_url, authoritative)[0]
+
+
+def run(base_url=None, authoritative=False):
+    """What ensure() does, plus whether Planou was left off by a failure: (lines, ok). ok is False only when the file
+    did not read or something raised; "enabled": false kept on purpose is ok (the person's choice). Never raises."""
     try:
         return _ensure((base_url or '').strip().rstrip('/') or None, authoritative)
     except Exception as e:               # this is a convenience on top of a join or a move: it never breaks them
         return [f'não consegui ligar o Planou no {FILE_LABEL} ({type(e).__name__}): ponha "planou": {{"enabled": true, '
-                f'"base_url": "{base_url or "<endereço>/v1"}"}} em {config.path("CONFIG")}']
+                f'"base_url": "{base_url or "<endereço>/v1"}"}} em {config.path("CONFIG")}'], False
 
 
 def _host(url):
@@ -80,7 +87,7 @@ def _ensure(url, authoritative=False):
         except (OSError, ValueError): cfg = None
         if not isinstance(cfg, dict) or not isinstance(cfg.get('planou', {}), dict):
             return [f'{p} ilegível: o Planou não foi ligado neste computador; corrija o arquivo e ponha nele "planou": '
-                    f'{{"enabled": true, "base_url": "{url or "<endereço>/v1"}"}}']
+                    f'{{"enabled": true, "base_url": "{url or "<endereço>/v1"}"}}'], False
     pl = cfg.get('planou') or {}
     lines, changed = [], False
     if 'enabled' not in pl:
@@ -110,7 +117,7 @@ def _ensure(url, authoritative=False):
     elif not url and not pl.get('base_url') and pl.get('enabled') is True:
         lines.append(f'o {FILE_LABEL} não tem o endereço do Planou ("planou.base_url"): os agentes daqui só falam com o '
                      f'Planou depois dele, em {p}')
-    if not changed: return lines
+    if not changed: return lines, True
     cfg['planou'] = pl
     os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
     tmp = f'{p}.planou-on-{os.getpid()}'
@@ -126,7 +133,7 @@ def _ensure(url, authoritative=False):
         except OSError: pass
         raise
     config._cache = None
-    return lines
+    return lines, True
 
 
 def main(argv):
@@ -136,8 +143,9 @@ def main(argv):
     elif argv:
         print('uso: planou_on.py [--base-url URL]', file=sys.stderr)
         return 2
-    for line in ensure(url): print(line)
-    return 0
+    lines, ok = run(url)
+    for line in lines: print(line)
+    return 0 if ok else 1
 
 
 if __name__ == '__main__':

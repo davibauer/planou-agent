@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.8 (2026-12-18)
+- Ao entrar no Planou depois de restaurar um computador, o comando de entrada deixa de dizer "[ok]" quando não conseguiu ligar o Planou (arquivo de configuração ilegível ou erro ao gravar): agora ele avisa o que pôr no arquivo à mão. Quando o Planou ficou ligado, já estava ligado ou foi desligado de propósito, nada muda.
+
 ## 0.157.7 (2026-12-17)
 - Limpeza de comentários, docstrings e exemplos de teste do repositório público: os exemplos passam a usar nomes e siglas fictícios e os casos são descritos de forma genérica. Nada muda no comportamento.
 
