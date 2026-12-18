@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.11 (2026-12-18)
+- Os testes do plugin rodam juntos no mesmo processo sem conflito de módulos.
+
 ## 0.157.10 (2026-12-18)
 - Um pedido de pausa ou de reinício da janela do funcionário não se perde quando o relógio do computador volta alguns segundos.
 
