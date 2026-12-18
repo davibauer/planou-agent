@@ -87,6 +87,11 @@ hb() {   # heartbeat <phase> [close_reason]: short, silent, never changes the fl
 fresh_reason() {   # the first line of a marker written in the last 2 minutes
   [ -f "$RESTART" ] && [ -n "$(find "$RESTART" -mmin -2 2>/dev/null)" ] && head -n 1 "$RESTART"
 }
+marker_id() {   # who a marker is: inode, size, mtime and content. Compared only for equality, never ordered, so a wall
+  # clock that steps back cannot make a new marker look old (PLN1437)
+  [ -f "$RESTART" ] || return 0
+  { stat -c '%i %s %Y' "$RESTART" 2>/dev/null || stat -f '%i %z %m' "$RESTART" 2>/dev/null; cksum < "$RESTART" 2>/dev/null; } | tr '\n' ' '
+}
 kids() { cat /proc/"$1"/task/*/children 2>/dev/null; }
 service_up() {
   systemctl --user is-active --quiet agent-provisioner.service 2>/dev/null && return 0
@@ -101,14 +106,15 @@ watch_session() {
   local main=$1 me=$BASHPID since=$SECONDS once_at=-100000 day ver
   read -r day ver < "$STATE"
   while sleep "$WATCH_S"; do
-    # a marker of the previous session (read by its runner by now) goes away; one written for this session stays
-    if [ -f "$RESTART" ] && [ "$RESTART" -ot "$STATE" ] && [ $((SECONDS - since)) -ge 20 ]; then rm -f "$RESTART"; fi
+    # a marker of the previous session (read by its runner by now) goes away; one written for this session stays.
+    # "Previous" = the very marker (marker_id) that was there when this session opened, not a comparison of mtimes
+    if [ -n "$old" ] && [ -f "$RESTART" ] && [ "$(marker_id)" = "$old" ] && [ $((SECONDS - since)) -ge 20 ]; then rm -f "$RESTART"; fi
     if [ $((SECONDS - once_at)) -ge "$ONCE_S" ] && [ -f "$HOME/.config/agent-provisioner/secrets/planou.env" ] && ! service_up; then
       once_at=$SECONDS
       timeout 170 python3 "$PROV" once >> "$LOG" 2>&1 </dev/null
     fi
     local why=
-    if [ -f "$RESTART" ] && ! [ "$RESTART" -ot "$STATE" ]; then
+    if [ -f "$RESTART" ] && { [ -z "$old" ] || [ "$(marker_id)" != "$old" ]; }; then
       why=$(head -n 1 "$RESTART")                      # the provisioner paused it, or another reason already written
     elif [ -z "$(find "$pdir" -type f -mmin -"$IDLE_MIN" -print -quit 2>/dev/null)" ]; then
       local now_ver; now_ver=$(version)
@@ -159,6 +165,7 @@ streak=0
 echo ">> $m nesta janela: deixe aberta (fechar a janela tira $m do ar)."
 while :; do
   printf '%s %s\n' "$(today)" "$(version)" > "$STATE"
+  old=$(marker_id)          # a marker already here belongs to the previous session; the watcher inherits this
   started=$SECONDS
   watch_session $$ </dev/null >/dev/null 2>&1 8>&- 9>&- &
   WATCHER=$!

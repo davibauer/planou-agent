@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.10 (2026-12-18)
+- Um pedido de pausa ou de reinício da janela do funcionário não se perde quando o relógio do computador volta alguns segundos.
+
 ## 0.157.9 (2026-12-18)
 - A senha da VPN não fica no disco quando a gravação é interrompida: o processo que grava é encerrado junto com o seu grupo antes da limpeza.
 - Testes do plugin estáveis quando o relógio do computador recua.
