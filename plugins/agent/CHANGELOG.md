@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.157.9 (2026-12-18)
+- A senha da VPN não fica no disco quando a gravação é interrompida: o processo que grava é encerrado junto com o seu grupo antes da limpeza.
+- Testes do plugin estáveis quando o relógio do computador recua.
+
 ## 0.157.8 (2026-12-18)
 - Ao entrar no Planou depois de restaurar um computador, o comando de entrada deixa de dizer "[ok]" quando não conseguiu ligar o Planou (arquivo de configuração ilegível ou erro ao gravar): agora ele avisa o que pôr no arquivo à mão. Quando o Planou ficou ligado, já estava ligado ou foi desligado de propósito, nada muda.
 

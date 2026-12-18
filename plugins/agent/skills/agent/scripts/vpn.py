@@ -45,7 +45,7 @@ The instance declares its VPN in the "vpn" object of its config.json (edited on 
 The password goes from memory to a root-only file on /run that the unit reads and that is removed as soon as the
 tunnel is up or failed, also when this command is stopped by a signal (one that comes during the removal does not
 skip it); the code goes the same way. The file is written by a child, and the removal only runs once that child is
-over and collected (its input closed, then SIGTERM, then SIGKILL), so a write cut short by a signal or by the time limit
+over and collected (its input closed, then SIGTERM, then SIGKILL of its whole process group under sudo), so a write cut short by a signal or by the time limit
 does not land after the removal. sudo runs in a process group of its own: it drops a SIGTERM that comes from its own
 group instead of passing it on to the command. When the child had to be killed (under root "wsl", also ended by
 SIGTERM), the write may still be alive and the command says so. The removal is checked: when it fails, the command says so, with the path.
@@ -438,6 +438,27 @@ class _Guard:
             raise _Signalled(self.signum)
 
 
+def _kill_group(p):
+    """SIGKILL to the process group the child leads (_spawn own_group): what sudo left running when it was killed dies
+    with it, so a late write never lands after the removal."""
+    pid = getattr(p, 'pid', None)
+    if isinstance(pid, int) and pid > 1:
+        with contextlib.suppress(OSError): os.killpg(pid, signal.SIGKILL)
+
+
+def _group_gone(p, probes=20):
+    """No process left in the group of the child (after SIGKILL: the last ones are being collected by init). False
+    when there is no group to ask about or one is still there after a short bounded wait."""
+    pid = getattr(p, 'pid', None)
+    if not (isinstance(pid, int) and pid > 1): return False
+    for _ in range(probes):
+        try: os.killpg(pid, 0)
+        except ProcessLookupError: return True
+        except OSError: return False
+        time.sleep(0.05)
+    return False
+
+
 def _reap(p, relays):
     """Ends the child that writes the password file and collects it, each wait bounded by REAP_S: its input closed
     (the write ends by itself), then SIGTERM, then SIGKILL. True when what it started as root is over too: it ended by
@@ -447,6 +468,7 @@ def _reap(p, relays):
     ended = None
     for step in ('eof', 'terminate', 'kill'):
         try:
+            if step == 'kill' and relays: _kill_group(p)       # sudo's group: also what it left running, even a late sh
             if step != 'eof': getattr(p, step)()
             elif p.stdin: p.stdin.close()
         except (OSError, ValueError):
@@ -457,7 +479,7 @@ def _reap(p, relays):
             continue
     with contextlib.suppress(OSError, ValueError):
         if p.stdout: p.stdout.close()
-    return ended == 'eof' or (relays and ended == 'terminate')
+    return ended == 'eof' or (relays and (ended == 'terminate' or (ended == 'kill' and _group_gone(p))))
 
 
 def write_infile(v, root, data, guard):
@@ -469,7 +491,7 @@ def write_infile(v, root, data, guard):
     guard.armed = False
     sudo = root[0] == 'sudo'
     try:
-        p = _spawn(root + ['sh', '-c', 'umask 077; cat > "$1"', 'sh', v.infile], own_group=sudo)
+        p = _spawn(root + ['sh', '-c', 'umask 077; exec cat > "$1"', 'sh', v.infile], own_group=sudo)
     except FileNotFoundError:
         return 127, ''
     except OSError:
