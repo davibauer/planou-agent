@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.13 (2026-12-18)
+- Os testes do travel-agent passam a trocar o `time.sleep` só enquanto rodam, sem deixar o sono zerado para os outros testes do mesmo processo.
+
 ## 0.157.12 (2026-12-18)
 - Os testes do job-scout deixam de zerar o `time.sleep` do processo inteiro: o patch vale só enquanto o arquivo roda e o original volta no fim.
 
