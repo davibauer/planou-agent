@@ -488,7 +488,8 @@ instalado no Python) ou a libsodium do sistema (`apt install libsodium23`, `brew
   programa que lê o ambiente por outro caminho.
 - **Máscara:** pega o valor como veio, sem a quebra de linha do fim; num valor de várias linhas, cada linha de 8 ou mais
   caracteres; e, a partir de 6 bytes, o base64 e a codificação para URL **do valor inteiro**, começando no primeiro
-  byte. Não pega o valor dentro de outra coisa codificada (`usuário:token` em base64 do cabeçalho Basic, por exemplo),
+  byte (hexadecimal maiúsculo e minúsculo, espaço como `%20` e como `+`, e o que cada codificador comum deixa sem codificar:
+  Python, JavaScript, .NET, Java, PHP). Não pega o valor dentro de outra coisa codificada (`usuário:token` em base64 do cabeçalho Basic, por exemplo),
   nem um valor transformado por um programa (hex, invertido, cortado); `Bearer <token>` só é pego porque o token aparece
   como veio. Um valor com menos de 4 caracteres não é mascarado (mascarar `ab` em todo lugar estragaria a saída e
   mostraria onde ele está): o `cofre` avisa no erro, sem o valor.

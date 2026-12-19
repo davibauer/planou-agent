@@ -44,7 +44,7 @@ never writes it; the command it runs can).
 Exit: the command's own code (run); 2 usage or refused command; 3 Planou refused (no access, no key, unknown: 404;
 missing scope: 403); 4 libsodium, the key pair or a delivery that did not open; 5 network.
 """
-import argparse, os, re, shutil, signal, socket, subprocess, sys, threading, urllib.parse, uuid, base64
+import argparse, os, re, shutil, signal, socket, string, subprocess, sys, threading, uuid, base64
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 if SCRIPTS not in sys.path: sys.path.insert(0, SCRIPTS)
@@ -306,11 +306,30 @@ class Masker:
         return self.rx.sub(lambda m: self.repl[m.group()], rest)
 
 
+# What the common URL encoders leave as is besides letters and digits (each also writes the hex in upper or lower case
+# and the space as %20 or +): Python quote(safe='') and .NET Uri.EscapeDataString, php rawurlencode ('-_.~'), Python
+# quote() with its default '/', php urlencode and .NET UrlEncode and WebUtility ('-_.' + '!*()' for .NET), Java
+# URLEncoder ('-_.*'), JavaScript encodeURIComponent. The '+' of a value is never left as is: it is always %2B.
+URL_KEEP = ('', '-_.', '-_.~', '-_.~/', '-_.*', '-_.!*()', "-_.!~*'()")
+
+
+def url_forms(text):
+    """The URL encodings of a text as the common encoders write them (a small fixed set, see URL_KEEP)."""
+    data, forms = text.encode('utf-8', 'replace'), set()
+    for keep in URL_KEEP:
+        safe = (string.ascii_letters + string.digits + keep).encode()
+        for hexa in ('%{:02X}', '%{:02x}'):
+            for space in (hexa.format(32), '+'):
+                forms.add(''.join(chr(b) if b in safe else space if b == 32 else hexa.format(b) for b in data).encode())
+    return forms
+
+
 def mask_pairs(slug, value):
     """The forms of a value to mask: as is, without the trailing newline, each line of 8 or more of a multi-line value
-    (a .env file, an SSH key), and from 6 bytes its base64 and its URL encoding (of the whole value only: not
-    user:token inside a Basic header, not "Bearer <token>"). Nothing for a value shorter than MASK_MIN, nor any form
-    shorter than it: masking "ab" everywhere would break the output and show where the value is."""
+    (a .env file, an SSH key), and from 6 bytes its base64 and its URL encodings (url_forms: upper and lower case hex,
+    space as %20 or +, what each common encoder leaves as is; of the whole value only: not user:token inside a Basic
+    header, not "Bearer <token>"). Nothing for a value shorter than MASK_MIN, nor any form shorter than it: masking
+    "ab" everywhere would break the output and show where the value is."""
     if len(value.rstrip(b'\r\n')) < MASK_MIN: return []
     repl = f'[cofre:{slug}]'.encode()
     forms = {value, value.rstrip(b'\r\n')}
@@ -320,8 +339,7 @@ def mask_pairs(slug, value):
     if len(value) >= 6:
         forms.add(base64.b64encode(value)); forms.add(base64.b64encode(value.rstrip(b'\r\n')))
         for t in {text, text.rstrip('\r\n')}:
-            q = urllib.parse.quote(t, safe='').encode()
-            if q != t.encode(): forms.add(q)
+            forms.update(url_forms(t) - {t.encode()})
     return [(f, repl) for f in forms if len(f) >= MASK_MIN]
 
 

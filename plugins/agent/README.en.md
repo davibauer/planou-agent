@@ -222,7 +222,8 @@ the Python) or the system's libsodium (`apt install libsodium23`, `brew install 
   alias defined in a git or `gh` config file, a Makefile called by another tool), and so does a program that reads the
   environment some other way.
 - **Mask:** catches the value as delivered, without the trailing newline; for a multi-line value, each line of 8 or more
-  characters; and, from 6 bytes, the base64 and URL encoding **of the whole value**, starting at its first byte. It does
+  characters; and, from 6 bytes, the base64 and URL encoding **of the whole value**, starting at its first byte (upper and lower case hex, space as `%20` and as
+  `+`, and what each common encoder leaves as is: Python, JavaScript, .NET, Java, PHP). It does
   not catch the value inside something else that was encoded (`user:token` in the base64 of a Basic header, say) nor a
   value a program transformed (hex, reversed, cut); `Bearer <token>` is caught only because the token shows as is. A
   value shorter than 4 characters is not masked (masking `ab` everywhere would break the output and show where it is):

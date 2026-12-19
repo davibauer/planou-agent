@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.15 (2026-12-19)
+- O cofre mascara o segredo na saída dos comandos (e o `vpn`, no log da conexão que falhou) também quando ele aparece codificado em URL por outras linguagens: hexadecimal minúsculo (`%2f`), espaço como `+` e os caracteres que cada codificador deixa sem codificar (`!*()'` no JavaScript e no .NET, `/` no `quote()` do Python). Antes só a forma do `quote(safe='')` do Python era mascarada. Valor só com letras e números não muda.
+
 ## 0.157.14 (2026-12-18)
 - `vpn up` interrompido por sinal agora diz no aviso se a VPN ficou conectada, não ficou, ou se não deu para conferir.
 - Um segundo `up` da mesma instância que esperou o primeiro, e viu que ele terminou sem conectar, sai com 1 e não tenta de novo (o servidor pode travar a conta); a frase manda conferir com `status`.
