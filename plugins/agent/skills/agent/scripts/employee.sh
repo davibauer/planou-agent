@@ -139,7 +139,28 @@ watch_session() {
 }
 
 WATCHER=
-stop_watcher() { [ -n "$WATCHER" ] && { kill "$WATCHER" 2>/dev/null; wait "$WATCHER" 2>/dev/null; }; WATCHER=; }
+# TERM first, then up to ~2 s of 0.1 s tries (counted, never read from the wall clock), then KILL: a watcher that ignores
+# TERM (the signal was ignored when this window started, so the subshell inherited it) must not hold the window open
+# and keep session_closed from going out (PLN1451). Nothing here needs ps: kill -0 is bash's own (it reaps its
+# children, so a dead watcher is not a zombie). Only the watcher's `sleep` goes with it, with KILL (an ignored TERM
+# is inherited by the sleep too); a provisioner pass in flight (timeout ... provisioner.py once) is left to finish, as
+# it always was. Without pgrep the sleep just ends by itself within WATCH_S.
+stop_watcher() {
+  [ -n "$WATCHER" ] || return 0
+  local w=$WATCHER n=0 c
+  WATCHER=
+  kill "$w" 2>/dev/null
+  for c in $(pgrep -P "$w" -x sleep 2>/dev/null); do kill -KILL "$c" 2>/dev/null; done
+  while [ "$n" -lt 20 ] && kill -0 "$w" 2>/dev/null; do
+    sleep 0.1; n=$((n + 1))
+  done
+  if [ "$n" -ge 20 ]; then
+    for c in $(pgrep -P "$w" -x sleep 2>/dev/null); do kill -KILL "$c" 2>/dev/null; done
+    kill -KILL "$w" 2>/dev/null
+  fi
+  { wait "$w"; } 2>/dev/null
+  return 0
+}
 
 closing() {   # $1 = what to say first, $2 = exit code, $3 = close_reason (PLN1305; default: the window closed or Ctrl+C)
   trap '' HUP INT TERM
