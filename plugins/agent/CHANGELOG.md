@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.18 (2026-12-19)
+- `cofre run` não fica mais lento com uma credencial grande (um `.env` de muitas linhas): mascarar 5 MB de saída levava dezenas de segundos e agora leva cerca de um. O que é mascarado não mudou.
+
 ## 0.157.17 (2026-12-19)
 - Corrigido: Ctrl+C (ou fechar a janela) na contagem para religar do funcionário já não deixa o comando preso em "ja esta aberto em outra janela deste computador": a contagem não segura mais as travas e termina junto com a janela.
 

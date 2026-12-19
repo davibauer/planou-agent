@@ -44,7 +44,7 @@ never writes it; the command it runs can).
 Exit: the command's own code (run); 2 usage or refused command; 3 Planou refused (no access, no key, unknown: 404;
 missing scope: 403); 4 libsodium, the key pair or a delivery that did not open; 5 network.
 """
-import argparse, os, re, shutil, signal, socket, string, subprocess, sys, threading, uuid, base64
+import argparse, bisect, os, re, shutil, signal, socket, string, subprocess, sys, threading, uuid, base64
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 if SCRIPTS not in sys.path: sys.path.insert(0, SCRIPTS)
@@ -269,21 +269,29 @@ def deliver(inst, client, ref, task, keys):
 class Masker:
     """Replaces every secret in a byte stream, also one split between two chunks: the tail that may still begin a
     secret is held until the next chunk (or the end)."""
+    HEAD = 8
 
     def __init__(self, pairs):
         pats = {}
         for secret, repl in pairs:
             if secret: pats.setdefault(bytes(secret), repl)
         self.repl = pats
-        self.order = sorted(pats, key=len, reverse=True)
-        self.rx = re.compile(b'|'.join(re.escape(p) for p in self.order)) if pats else None
+        self.sorted = sorted(pats)
+        self.heads = {p[:k] for p in pats for k in range(1, min(len(p), self.HEAD + 1))}
+        self.rx = re.compile(b'|'.join(re.escape(p) for p in sorted(pats, key=len, reverse=True))) if pats else None
         self.longest = max((len(p) for p in pats), default=0)
         self.buf = b''
 
     def _hold(self, buf):
-        for k in range(min(len(buf), self.longest - 1), 0, -1):
-            tail = buf[-k:]
-            if any(len(p) > k and p.startswith(tail) for p in self.order): return k
+        """The length of the longest tail of buf that is the proper beginning of a secret. Most positions fall at the
+        lookup of their first bytes; in sorted order the secrets that go on from a tail come right after it, so one
+        comparison answers for all of them (a .env of 21 KB makes some 400 patterns, up to 60 KB each)."""
+        n, heads, head = len(buf), self.heads, self.HEAD
+        for i in range(max(0, n - self.longest + 1), n):
+            if buf[i:i + head] in heads:
+                tail = buf[i:]
+                j = bisect.bisect_right(self.sorted, tail)
+                if j < len(self.sorted) and self.sorted[j].startswith(tail): return n - i
         return 0
 
     def feed(self, data):
