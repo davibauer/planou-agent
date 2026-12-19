@@ -139,12 +139,15 @@ watch_session() {
 }
 
 WATCHER=
+COUNTING=
 # TERM first, then up to ~2 s of 0.1 s tries (counted, never read from the wall clock), then KILL: a watcher that ignores
 # TERM (the signal was ignored when this window started, so the subshell inherited it) must not hold the window open
 # and keep session_closed from going out (PLN1451). Nothing here needs ps: kill -0 is bash's own (it reaps its
-# children, so a dead watcher is not a zombie). Only the watcher's `sleep` goes with it, with KILL (an ignored TERM
-# is inherited by the sleep too); a provisioner pass in flight (timeout ... provisioner.py once) is left to finish, as
-# it always was. Without pgrep the sleep just ends by itself within WATCH_S.
+# children, so a dead watcher is not a zombie). The watcher's `sleep` is killed with KILL (an ignored TERM is inherited
+# by the sleep too) only when the watcher outlives the first TERM (it ignores it): in the normal case the TERM ends the
+# watcher first, the pgrep finds nothing and the `sleep` ends by itself within WATCH_S (it holds neither the terminal
+# nor a lock: it starts without them). A provisioner pass in flight (timeout ... provisioner.py once) is left to
+# finish, as it always was. Without pgrep the sleep just ends by itself within WATCH_S.
 stop_watcher() {
   [ -n "$WATCHER" ] || return 0
   local w=$WATCHER n=0 c
@@ -164,6 +167,7 @@ stop_watcher() {
 
 closing() {   # $1 = what to say first, $2 = exit code, $3 = close_reason (PLN1305; default: the window closed or Ctrl+C)
   trap '' HUP INT TERM
+  [ -z "${COUNTING:-}" ] || kill -KILL "$COUNTING" 2>/dev/null
   stop_watcher
   hb session_closed "${3:-window_closed}"
   echo
@@ -177,7 +181,12 @@ countdown() {   # countdown <seconds> <line>: Ctrl+C or the window closing ends 
   echo "$2"
   trap 'closing "^C"' INT
   trap 'closing' HUP TERM
-  sleep "$1" & wait $! 2>/dev/null
+  # the sleep is born without the two locks (8, 9) and is killed when the window leaves: a background sleep ignores INT
+  # and would hold the locks until it ended, so "Ctrl+C in the countdown, run again" answered "already open" (PLN1456)
+  sleep "$1" 8>&- 9>&- &
+  COUNTING=$!
+  wait "$COUNTING" 2>/dev/null
+  COUNTING=
   trap - INT HUP TERM
 }
 

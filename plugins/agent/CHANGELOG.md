@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.17 (2026-12-19)
+- Corrigido: Ctrl+C (ou fechar a janela) na contagem para religar do funcionário já não deixa o comando preso em "ja esta aberto em outra janela deste computador": a contagem não segura mais as travas e termina junto com a janela.
+
 ## 0.157.16 (2026-12-19)
 - Fechar a janela de um funcionário não fica mais preso esperando o processo vigia interno: se ele não encerrar logo, a janela o força a sair em cerca de 2 segundos e avisa o Planou que o funcionário saiu do ar. Uma rodada do provisionador que já estava em andamento termina sozinha, como antes.
 
