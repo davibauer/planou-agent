@@ -12,7 +12,10 @@
                                                One attempt per call, never a retry loop (a gateway locks the account).
                                                One `up` at a time per instance (a lock in its cache folder): a second
                                                one waits for the first and then answers "ja conectada", without a
-                                               second attempt, delivery or 2FA code.
+                                               second attempt, delivery or 2FA code. When the first ended without
+                                               connecting, the second exits 1 and does not try again (the server may
+                                               lock the account): it reads a mark the first wrote (vpn-up.failed).
+                                               A `up` stopped by a signal says whether the VPN stayed connected.
   vpn [--agent NOME] down                      disconnects; only by hand, never by itself (another worker may be using it)
 
 The instance declares its VPN in the "vpn" object of its config.json (edited on the machine only):
@@ -89,6 +92,7 @@ REAP_S = 3               # each wait for the child that writes the password file
 LOG_LINES, LOG_SHOWN = 40, 15
 SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 LOCK_NAME, LOCK_POLL_S = 'vpn-up.lock', 0.2
+FAILED_NAME = 'vpn-up.failed'     # the attempt that ended without connecting writes the time here (a second `up` reads it)
 DEAD_PROBES = 2          # the unit seen gone this many times in a row ends the wait (one odd answer does not)
 EXIT_OFF, EXIT_USAGE, EXIT_OTP, EXIT_PERSON, EXIT_PROGRAM, EXIT_CREDENTIAL = 1, 2, 10, 11, 12, 13
 
@@ -524,6 +528,36 @@ def remove_infile(v, root):
 def _lock_limit(v): return v.wait_s + 5 * CMD_TIMEOUT_S + 3 * REAP_S      # what one `up` may take, with room
 
 
+def _failed_path(v): return os.path.join(v.root_dir, 'cache', FAILED_NAME)
+
+
+def _mark_failed(v, on):
+    """The attempt that holds the lock says how it ended: the mark is there only when it ended without connecting."""
+    try:
+        if on:
+            path = _failed_path(v)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f'{path}.{os.getpid()}.tmp'          # same folder, so the replace is atomic: a reader sees all of it or none
+            try:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)     # as the lock: 0600 from the start
+                with os.fdopen(fd, 'w') as f: f.write(str(_now()))
+                os.replace(tmp, path)
+            except BaseException:
+                with contextlib.suppress(OSError): os.unlink(tmp)
+                raise
+        else: os.unlink(_failed_path(v))
+    except FileNotFoundError: pass
+    except OSError: pass            # without the mark the second `up` behaves as before the mark existed
+
+
+def _failed_just_now(v):
+    """An attempt of this instance ended without connecting no longer ago than one `up` may take (_lock_limit)."""
+    try:
+        with open(_failed_path(v)) as f: when = int(f.read().strip())
+    except (OSError, ValueError): return False
+    return 0 <= _now() - when <= _lock_limit(v)
+
+
 @contextlib.contextmanager
 def up_lock(v):
     """One `up` at a time per instance, on any session of this computer: two at once would stop each other's unit and
@@ -537,6 +571,7 @@ def up_lock(v):
         raise Stop(EXIT_PROGRAM, f'{v.label()}: nao consegui abrir a trava do up ({type(e).__name__})') from None
     try:
         deadline, told = time.monotonic() + _lock_limit(v), False
+        waited = False
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); break
@@ -545,16 +580,20 @@ def up_lock(v):
                     raise Stop(EXIT_OFF, f'{v.label()}: outro `up` desta instancia ainda esta em andamento neste computador; '
                                          f'nao tentei conectar (nao repita agora: confira depois com status)') from None
                 if not told:
-                    say(f'{v.label()}: outro `up` desta instancia em andamento; esperando ele terminar'); told = True
+                    say(f'{v.label()}: outro `up` desta instancia em andamento; esperando ele terminar'); told = waited = True
                 time.sleep(LOCK_POLL_S)
-        yield
+        yield waited                # True: this one waited for another `up` of the instance
     finally:
         os.close(fd)
 
 
-def up_openconnect(v, a):
+def up_openconnect(v, a, waited=False):
     if connected(v):
         print(f'{v.label()}: ja conectada'); return 0
+    if waited and _failed_just_now(v):
+        raise Stop(EXIT_OFF, f'{v.label()}: outra tentativa desta instancia acabou de terminar sem conectar; '
+                             f'nao tentei de novo (o servidor pode travar a conta), confira com status')
+    _mark_failed(v, False)          # from here on this is the attempt: a stale mark is not an answer for a second `up`
     program = _which(OPENCONNECT)
     if not program:
         raise Stop(EXIT_PROGRAM, f'{v.label()}: falta o openconnect neste computador (sudo apt install openconnect)')
@@ -608,12 +647,18 @@ def up_openconnect(v, a):
                 f'pode reaparecer: avise a pessoa para conferir e apagar como root (rm -f {v.infile})')
         for s, old in before.items(): signal.signal(s, old)
     if guard.signum is not None:
-        say(f'{v.label()}: interrompido por sinal' + ('; o arquivo da senha foi apagado' if removed else ''))
+        try: on = connected(v)          # once, as `status` does (its commands have their time limit); no new `up`
+        except Exception: on = None
+        say(f'{v.label()}: interrompido por sinal' + ('; o arquivo da senha foi apagado' if removed else '') + '; '
+            + {True: 'a VPN ficou conectada', False: 'a VPN nao ficou conectada',
+               None: 'nao deu para conferir se ficou conectada'}[on])
         return 128 + guard.signum
     if connected(v):
         print(f'{v.label()}: conectada'); return 0
     _code, log = _run(root + ['journalctl', '-u', v.unit, f'--since=@{since}', '-n', str(LOG_LINES), '--no-pager', '-o', 'cat'])
     _run(root + ['systemctl', 'stop', v.unit]); _run(root + ['systemctl', 'reset-failed', v.unit])
+    if not (not otp and v.otp == 'on_challenge' and re.search(v.c.get('challenge') or CHALLENGE, log, re.I)):
+        _mark_failed(v, True)       # a real attempt that did not connect (not the server asking for the code)
     if not otp and v.otp == 'on_challenge' and re.search(v.c.get('challenge') or CHALLENGE, log, re.I):
         return need_otp(v)
     print(f'{v.label()}: nao conectou' + (' (com o codigo 2FA: nao tente de novo sozinho, avise a pessoa)' if otp
@@ -640,7 +685,8 @@ def up_manual(v, _a):
 
 
 def cmd_up(v, a):
-    with up_lock(v): return (up_openconnect if v.kind == 'openconnect' else up_manual)(v, a)
+    with up_lock(v) as waited:
+        return up_openconnect(v, a, waited) if v.kind == 'openconnect' else up_manual(v, a)
 
 
 # ---------------------------------------------------------------- down

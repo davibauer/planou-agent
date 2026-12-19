@@ -586,8 +586,10 @@ da instância:
   pela interface (`wait_s`) acaba antes quando a unit já morreu: a falha aparece na hora, com o log.
 - **Um `up` por vez em cada instância** (PLN1284): o `up` segura uma trava na pasta `cache/` da instância
   (`vpn-up.lock`). Um segundo `up` da mesma instância, de outra sessão ou worker, espera o primeiro terminar e responde
-  `ja conectada`, sem outra tentativa, outra entrega do cofre nem outro código 2FA. Se o primeiro não termina no tempo
-  de uma tentativa, o segundo sai com 1 sem tentar. `status` e `down` não esperam a trava.
+  `ja conectada`, sem outra tentativa, outra entrega do cofre nem outro código 2FA. Se o primeiro termina sem conectar,
+  o segundo sai com 1 e não tenta de novo (marca `vpn-up.failed` na `cache/`, valida pelo tempo de um `up`): o servidor
+  pode travar a conta, confira com `status`. Um `up` interrompido por sinal diz no aviso se a VPN ficou conectada. Se o
+  primeiro não termina no tempo de uma tentativa, o segundo sai com 1 sem tentar. `status` e `down` não esperam a trava.
 - **Credenciais:** usuário e senha vêm do cofre do Planou (`credentials`: id, slug ou nome; uma entrega por
   credencial, com a tarefa em andamento ou `--task`). O que ainda não está no cofre cai no arquivo local
   `fallback_env` (0600; nomes `VPN_USER` e `VPN_PASS`, ou os de `fallback_keys`), com um aviso que diz qual credencial

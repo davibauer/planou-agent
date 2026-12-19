@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.157.14 (2026-12-18)
+- `vpn up` interrompido por sinal agora diz no aviso se a VPN ficou conectada, não ficou, ou se não deu para conferir.
+- Um segundo `up` da mesma instância que esperou o primeiro, e viu que ele terminou sem conectar, sai com 1 e não tenta de novo (o servidor pode travar a conta); a frase manda conferir com `status`.
+
 ## 0.157.13 (2026-12-18)
 - Os testes do travel-agent passam a trocar o `time.sleep` só enquanto rodam, sem deixar o sono zerado para os outros testes do mesmo processo.
 
