@@ -65,6 +65,7 @@ from datetime import datetime, timedelta, timezone
 
 import core, paths
 from adapters import Gancho as Base
+from watch_core.rollout import told_broken
 
 KINDS = ('http', 'cmd', 'disk', 'fresh', 'runners', 'sources')
 ID_RE = re.compile(r'[a-z0-9][a-z0-9_-]{0,40}')
@@ -286,7 +287,7 @@ def check_sources(c, t, prev):
             try: lines = open(os.path.join(d, 'quebrado.sig'), encoding='utf-8', errors='replace').read().splitlines()
             except OSError: continue
             if not lines or not lines[0].strip() or any(l.startswith('voltou') for l in lines[1:]): continue
-            names = re.findall(r'FONTE QUEBRADA \(([a-z0-9_]+)\)', lines[0])
+            names = told_broken(lines[0])
             if not names: continue
             when = ''
             if len(lines) > 1 and lines[1].strip().isdigit():

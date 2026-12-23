@@ -251,7 +251,8 @@ def prune(plugin, data, keep=()):
 # ---------------------------------------------------------------- canary test
 
 # A broken source in the tick's protocol line: `FONTE QUEBRADA (<source>): <cause>` ('VIGIA QUEBRADO' up to job-scout 0.18).
-BROKEN = r'^(?:FONTE QUEBRADA|VIGIA QUEBRADO) \(([a-z0-9_]*)\)'
+# The name is free text (the config's "name"): anything up to the first `):`, as broken_names in runner.sh (PLN1491).
+BROKEN = r'^(?:FONTE QUEBRADA|VIGIA QUEBRADO) \(((?:[^)\n]|\)+[^):\n])*\)*)\)'
 
 
 def _norm(line):
@@ -260,6 +261,11 @@ def _norm(line):
 
 def _broken(text):
     return sorted(set(re.findall(BROKEN, text or '', re.M)))
+
+
+def told_broken(sig):
+    """The sources in the text of the runner's quebrado.sig, whose first line has the tokens side by side."""
+    return _broken(re.sub(r'\) (FONTE QUEBRADA|VIGIA QUEBRADO) \(', r')\n\1 (', sig))
 
 
 def _read(p):
@@ -272,7 +278,7 @@ def write_baseline(rdir, ver):
     """What was already wrong before the canary started: planou.err line kinds and the broken sources."""
     err = os.path.join(rdir, 'planou.err')
     sig = _read(os.path.join(rdir, 'quebrado.sig'))
-    broken = [] if re.search(r'^voltou', sig, re.M) else _broken(sig.replace(' FONTE', '\nFONTE').replace(' VIGIA', '\nVIGIA'))
+    broken = [] if re.search(r'^voltou', sig, re.M) else told_broken(sig)
     text = _read(err)
     kinds = sorted({_norm(l) for l in text.splitlines() if l.strip()})[-3000:]
     b = {'version': ver, 'at': now(), 'err_size': len(text.encode()), 'err_tail': _tail(text),

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.157.21 (2026-12-23)
+- Corrigido: fonte cujo nome tem sublinhado, número, espaço, acento ou parênteses (ex.: `radar_feeds`) ficava fora da trava de erro repetido. Quebrada sozinha, acordava a sessão em todo tick; quebrada pela primeira vez ao lado de outra já avisada, ninguém era avisado. Agora ela segue a mesma regra das outras: avisa na primeira vez e só repete depois de 60 minutos (ou do `broken_repeat_min` da instância), e a volta dela é registrada com o nome inteiro. Uma fonte dessas que já estava quebrada acorda a sessão uma vez depois da atualização.
+- Corrigido: a checagem de saúde `sources` e o teste de versão nova (rollout) liam errado o nome de fonte com espaço, hífen, acento ou parênteses.
+
 ## 0.157.20 (2026-12-23)
 - Corrigido: no job-scout, um anúncio que só falava dos desafios do dia a dia ("technical challenges", no plural) saía marcado como `PROVA TECNICA`. O plural não conta mais; "a technical challenge", "technical assessment" e take-home continuam marcados.
 

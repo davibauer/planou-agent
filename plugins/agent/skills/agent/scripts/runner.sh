@@ -586,6 +586,17 @@ quietas() {   # $1 = file: the lines of it that wait (what acao leaves out, minu
   sem_acordar "$1"
 }
 
+# The broken sources of stdin (`FONTE QUEBRADA (<name>): <error>`, or the older VIGIA QUEBRADO), one token
+# `FONTE QUEBRADA (<name>)` per line, sorted, once each. The only place that says what a source name is (PLN1491; the same
+# as BROKEN in watch_core/rollout.py): the config's "name" is free text, so anything up to the first `):`, parentheses
+# included. Only the start of a line counts: the error text may bring parentheses or the token itself.
+broken_names() {
+  LC_ALL=C sed -nE 's/^(FONTE QUEBRADA|VIGIA QUEBRADO) (\(([^)]|\)+[^):])*\)+).*/FONTE QUEBRADA \2/p' | LC_ALL=C sort -u
+}
+told_names() {   # the same of the first line of quebrado.sig, where the tokens are side by side
+  sed -n 1p "$D/quebrado.sig" 2>/dev/null | sed -E 's/\) (FONTE QUEBRADA|VIGIA QUEBRADO) \(/)\n\1 (/g' | broken_names
+}
+
 # PLN1367: the runner leaves for the session to relaunch it (a wake, a cycle). If Claude Code fell meanwhile nobody
 # relaunches it and nobody inside the session can tell: woke.at (epoch, session pid and its start time) is what the
 # provisioner reads from outside, an hour later, to raise "sessao de <instance> parada". Written before runner.pid goes,
@@ -953,25 +964,25 @@ while true; do
   # (quais fontes) a cada 60 min no maximo; a mesma quebra dentro disso so' registra. A volta nao acorda sozinha:
   # vai no avisos.log e sai junto com o proximo tick que tiver conteudo de verdade.
   # Token: FONTE QUEBRADA (ate a 0.18.x, VIGIA QUEBRADO; os dois valem, e a assinatura grava so' o novo)
-  sig=$(grep -o -e '^FONTE QUEBRADA ([a-z]*)' -e '^VIGIA QUEBRADO ([a-z]*)' "$D/tick.tmp" | sed 's/^VIGIA QUEBRADO/FONTE QUEBRADA/' | sort -u | tr '\n' ' ')
+  sig=$(broken_names < "$D/tick.tmp")   # one per line, as ant
   outro=$(acao "$D/tick.tmp" | grep -v -e '^FONTE QUEBRADA' -e '^VIGIA QUEBRADO' -e '^AVISO (teams):' -e '^AVISO (planou):' -e '^== PRESENCA$' -e '^-- APPEAR OFFLINE' -e '^-- daily republicada no Notion' -e '^[[:space:]]*$' -e '^ ' -e '^[{}]' "${QUIET_HOOKS[@]}" | wc -c)
   [ -n "$due" ] && outro=$(( outro + 1 ))
-  ant=$(sed -n 1p "$D/quebrado.sig" 2>/dev/null | sed 's/VIGIA QUEBRADO/FONTE QUEBRADA/g'); ant_t=$(sed -n 2p "$D/quebrado.sig" 2>/dev/null); agora=$(date +%s)
+  ant=$(told_names); ant_t=$(sed -n 2p "$D/quebrado.sig" 2>/dev/null); agora=$(date +%s)
   # the repeat window: BROKEN_S from the rules (PLN0247), 0 = never again until it comes back; a source that broke again
   # after coming back (`voltou` in quebrado.sig) is new
   rep_s=${BROKEN_S:-3600}; case "$rep_s" in ''|*[!0-9]*) rep_s=3600;; esac
   [ "$rep_s" = 0 ] && grep -q '^voltou' "$D/quebrado.sig" 2>/dev/null && ant=
   if [ -n "$sig" ]; then
-    novo=0; for f in $(echo "$sig" | grep -o '([a-z]*)'); do case "$ant" in *"$f"*) ;; *) novo=1;; esac; done   # fonte que ainda nao tinha quebrado
+    novo=0; while IFS= read -r f; do case $'\n'$ant$'\n' in *$'\n'"$f"$'\n'*) ;; *) novo=1;; esac; done <<< "$sig"   # fonte que ainda nao tinha quebrado
     if [ "$novo" -eq 0 ] && { [ "$rep_s" = 0 ] || [ $(( agora - ${ant_t:-0} )) -lt "$rep_s" ]; } && [ "$outro" -eq 0 ]; then
-      printf '%s\t%s\n' "$(date +%FT%T)" "$sig (repetido, nao acordou)" >> "$D/avisos.log"; n=0; rc=0
+      printf '%s\t%s\n' "$(date +%FT%T)" "${sig//$'\n'/ }  (repetido, nao acordou)" >> "$D/avisos.log"; n=0; rc=0
     else
-      printf '%s\n%s\n' "$(echo "$ant $sig" | grep -o -e 'FONTE QUEBRADA ([a-z]*)' -e 'VIGIA QUEBRADO ([a-z]*)' | sed 's/^VIGIA QUEBRADO/FONTE QUEBRADA/' | sort -u | tr '\n' ' ')" "$agora" > "$D/quebrado.sig"
+      printf '%s\n%s\n' "$(printf '%s\n' "$ant" "$sig" | broken_names | tr '\n' ' ')" "$agora" > "$D/quebrado.sig"
     fi
   elif [ -n "$ant" ] && ! grep -q '^voltou' "$D/quebrado.sig"; then
     echo "voltou $(date +%H:%M)" >> "$D/quebrado.sig"
-    printf '%s\t%s\n' "$(date +%FT%T)" "RECUPERADO: $ant" >> "$D/avisos.log"
-    [ "$n" -gt 0 ] && echo "FONTE RECUPERADA: $ant voltou a responder" >> "$D/tick.tmp"
+    printf '%s\t%s\n' "$(date +%FT%T)" "RECUPERADO: ${ant//$'\n'/ } " >> "$D/avisos.log"
+    [ "$n" -gt 0 ] && echo "FONTE RECUPERADA: ${ant//$'\n'/ }  voltou a responder" >> "$D/tick.tmp"
   fi
   [ "$forca" = 1 ] && [ "$n" -eq 0 ] && [ "$rc" -eq 0 ] && so_relancar "$RA" && relanca_sozinho "$RA"
   if [ "$n" -gt 0 ] || [ "$rc" -ne 0 ] || [ "$forca" = 1 ]; then acorda "$rc"; fi
