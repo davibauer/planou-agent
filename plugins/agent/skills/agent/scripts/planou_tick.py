@@ -291,6 +291,7 @@ PESSOAL = re.compile(r'\b401\b|recusad|unauthori[sz]ed|bad credentials|invalid_g
                      r'|refresh failed|reauth|n[aã]o encontrado em|not found in', re.I)
 # a TLS failure ("certificate has expired") is the server's or the network's, never the person's credential
 NAO_PESSOAL = re.compile(r'certificate|\bssl\b|\btls\b', re.I)
+MOTIVO_AZ = ' Motivo do az: '   # teams_pull.MOTIVO_AZ: the reason az gave, for whoever reads the error, never opens an ask (PLN1490)
 JA_RENOVEI = [('S', 'Já renovei', False), ('N', 'Ainda não', False)]
 # PLN0768: what a credential ask says under "minimum" in force: the situation and the next step, no tool label, fix or
 # impact (the session's tick output says which credential and how)
@@ -300,7 +301,7 @@ CREDENCIAL_MIN_CTX = ('Uma credencial do agente foi recusada ou venceu e só voc
 
 
 def _pessoal(erro):
-    erro = str(erro or '')
+    erro = str(erro or '').split(MOTIVO_AZ)[0]
     return bool(PESSOAL.search(erro)) and not NAO_PESSOAL.search(erro)
 
 

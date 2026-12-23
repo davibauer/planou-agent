@@ -983,7 +983,8 @@ def main(argv=None):
         if algo and (b or fixo): saida.write('\n')
         if b: saida.write(b + '\n'); algo = True
     print(saida.getvalue(), end='')
-    for f, erro in quebrados: print(f'FONTE QUEBRADA ({f}): {erro}')
+    # one line each: the runner reads the line, and a second line of the error would be new content that wakes (PLN1490)
+    for f, erro in quebrados: print(f'FONTE QUEBRADA ({f}): ' + ' '.join(str(erro).split()))
     for l in soltas: print(l)
     if cortes: print(_aviso_corte(cortes, fim_tick))
     fim = [textos[g.nome] for g in ganchos if g.posicao == 'fim' and textos.get(g.nome)]

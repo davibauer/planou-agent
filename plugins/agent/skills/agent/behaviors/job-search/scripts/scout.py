@@ -1701,7 +1701,7 @@ def main():
             with contextlib.redirect_stdout(buf):
                 if lessons.tick(s, AGENT_NAME, dry): blocks.append(buf.getvalue().rstrip('\n'))
         if blocks: print('\n\n'.join(blocks))
-        for f, err in broken: print(f'{BROKEN_TOKEN} ({f}): {err}')
+        for f, err in broken: print(f'{BROKEN_TOKEN} ({f}): ' + ' '.join(str(err).split()))
     sys.exit(2 if broken else 0)
 
 if __name__ == '__main__':

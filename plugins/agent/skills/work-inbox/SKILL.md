@@ -74,7 +74,7 @@ Só leitura: não aceita, não recusa, não cria nada.
 
 ## Token
 
-(Teams/Outlook; o Slack tem credencial própria, ver a seção Slack.) Automático pelo `az` (refresh token ~90 dias, renova a cada uso). Se sair **"Sem token valido"**, pedir ao usuário para rodar no prompt:
+(Teams/Outlook; o Slack tem credencial própria, ver a seção Slack.) Automático pelo `az` (refresh token ~90 dias, renova a cada uso). Se sair **"Sem token valido"** (o fim da mensagem traz o motivo que o `az` deu), pedir ao usuário para rodar no prompt:
 `! az login --tenant <tenant-do-perfil> --use-device-code --allow-no-subscriptions` (conta daquele cliente). Plano B: Bearer do portal make.powerautomate.com (F12 → Network → header `Authorization`) gravado com `--token`; vale ~1h e tem prioridade sobre o `az` enquanto vale. Não tentar renovar de outro jeito.
 
 ## Nova conta / cliente

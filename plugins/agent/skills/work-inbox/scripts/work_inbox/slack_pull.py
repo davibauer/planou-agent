@@ -70,9 +70,11 @@ def _renovavel():
     """A sessao do perfil pode ser renovada pelo navegador guardado? Com credencial vinda do ambiente, nao: ela venceria a renovada."""
     return not (os.environ.get("SLACK_TOKEN") or os.environ.get("SLACK_COOKIE")) and ss.has_session(tp.CFG_DIR)
 
+PROGRESS = False   # main() turns it on: imported by the agent's tick, a line on stderr would wake the session (PLN1490)
+
 def _renova(motivo):
     """Uma renovacao pelo navegador guardado (slack_session.py, em outro processo). (ok, por que nao)."""
-    print(f"[slack] {motivo}: renovando a sessao pelo navegador guardado", file=sys.stderr)
+    if PROGRESS: print(f"[slack] {motivo}: renovando a sessao pelo navegador guardado", file=sys.stderr)
     return ss.renew(tp.PERFIL, tp.CFG_DIR)
 
 def _como_resolver(porque=""):
@@ -265,6 +267,8 @@ def imprime_msg(m, as_json, indent=""):
     print(f"{indent}[{hora}] {m['de']}: {txt}{ex}")
 
 def main():
+    global PROGRESS
+    PROGRESS = True
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="quem"); ap.add_argument("-n", type=int, default=30)
     ap.add_argument("--since"); ap.add_argument("--json", action="store_true")

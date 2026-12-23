@@ -59,7 +59,8 @@ if not os.path.isdir(CFG_DIR):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from teams_feed import normaliza, imprime, parse_since, quando_dt  # reuso do leitor do feed
 
-def cfg(): return json.load(open(f"{CFG_DIR}/config.json"))
+def cfg():
+    with open(f"{CFG_DIR}/config.json") as f: return json.load(f)
 
 def _exp(t):
     try:
@@ -70,7 +71,23 @@ def _exp(t):
 def _valido(t):
     return bool(t) and _exp(t) > time.time() + 60
 
+MOTIVO_AZ = " Motivo do az: "   # what follows is only for whoever reads the error (planou_tick.py of the agent cuts it here)
+MOTIVO_MAX = 200
+# what Entra ID adds to the end of the error and changes on every attempt
+VARIAVEL = re.compile(r"\b(?:Trace ID|Correlation ID|Timestamp):", re.I)
+OPACO = re.compile(r"[\w.+=~-]{60,}")   # never a token in a message
+
+def _motivo_az(stderr, rc):
+    """Why az gave no token, in one short line for the error message: its ERROR lines, or the last line when it has none
+    (a crash of az itself)."""
+    linhas = [l.strip() for l in (stderr or "").splitlines() if l.strip()]
+    erros = [l[len("ERROR:"):] for l in linhas if l.startswith("ERROR:")] or linhas[-1:]
+    motivo = " ".join(" ".join(VARIAVEL.split(l)[0] for l in erros).split())
+    return OPACO.sub("[oculto]", motivo)[:MOTIVO_MAX].strip() or f"saiu com codigo {rc} sem dizer o motivo"
+
 def _token_az():
+    """(token, why not). The reason goes inside the error of token(), never loose on stderr: in the agent's tick a loose
+    line is new content and woke the session on every tick of a source already told as broken (PLN1490)."""
     c = cfg()
     tid = c.get("tenant") or c["env"].replace("Default-", "")
     # --subscription <tenantId> seleciona a CONTA daquele tenant (conta tenant-level tem id == tenantId);
@@ -79,9 +96,8 @@ def _token_az():
                         "--resource", "https://service.flow.microsoft.com/", "--query", "accessToken", "-o", "tsv"],
                        capture_output=True, text=True)
     if r.returncode != 0:
-        print(f"[az] {r.stderr.strip()[:300]}", file=sys.stderr)
-        return None
-    return r.stdout.strip()
+        return None, _motivo_az(r.stderr, r.returncode)
+    return r.stdout.strip(), ""
 
 _TOKEN = None
 def token():
@@ -95,11 +111,12 @@ def token():
         t = (t or "").replace("Bearer ", "").strip()
         if _valido(t):
             _TOKEN = t; return t
-    t = _token_az()
+    t, motivo = _token_az()
     if _valido(t):
         _TOKEN = t; return t
     sys.exit("Sem token valido. Renovar o az: `az login --tenant " + cfg()["env"].replace("Default-", "")
-             + " --use-device-code --allow-no-subscriptions` (conta corporativa). Alternativa: --token <Bearer do portal>.")
+             + " --use-device-code --allow-no-subscriptions` (conta corporativa). Alternativa: --token <Bearer do portal>."
+             + (MOTIVO_AZ + motivo if motivo else ""))
 
 TRANSITORIO = (429, 500, 502, 503, 504)
 

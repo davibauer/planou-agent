@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.157.19 (2026-12-23)
+- Corrigido: com o login do `az` vencido, a mesma fonte quebrada (Teams, e-mail ou agenda do Outlook) acordava a sessão em todo tick, e não uma vez a cada 60 minutos. O motivo que o `az` deu agora vem dentro da própria linha `FONTE QUEBRADA (...)`, sem os códigos que mudam a cada tentativa. Na linha de comando ele aparece uma vez, no fim do erro.
+- Corrigido: a renovação automática da sessão do Slack e um erro de fonte com várias linhas também acordavam a sessão sem novidade. A renovação só é anunciada na linha de comando, e o erro de uma fonte sai sempre em uma linha.
+
 ## 0.157.18 (2026-12-19)
 - `cofre run` não fica mais lento com uma credencial grande (um `.env` de muitas linhas): mascarar 5 MB de saída levava dezenas de segundos e agora leva cerca de um. O que é mascarado não mudou.
 
