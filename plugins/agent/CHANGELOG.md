@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.157.20 (2026-12-23)
+- Corrigido: no job-scout, um anúncio que só falava dos desafios do dia a dia ("technical challenges", no plural) saía marcado como `PROVA TECNICA`. O plural não conta mais; "a technical challenge", "technical assessment" e take-home continuam marcados.
+
 ## 0.157.19 (2026-12-23)
 - Corrigido: com o login do `az` vencido, a mesma fonte quebrada (Teams, e-mail ou agenda do Outlook) acordava a sessão em todo tick, e não uma vez a cada 60 minutos. O motivo que o `az` deu agora vem dentro da própria linha `FONTE QUEBRADA (...)`, sem os códigos que mudam a cada tentativa. Na linha de comando ele aparece uma vez, no fim do erro.
 - Corrigido: a renovação automática da sessão do Slack e um erro de fonte com várias linhas também acordavam a sessão sem novidade. A renovação só é anunciada na linha de comando, e o erro de uma fonte sai sempre em uma linha.

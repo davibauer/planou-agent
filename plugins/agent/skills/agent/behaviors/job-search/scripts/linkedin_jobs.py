@@ -224,7 +224,7 @@ def work_format(text):
 # explicit phrases: a take-home, a live coding round, a named test platform. The model judges; this only surfaces it.
 TECH_TESTS = [(r'take[- ]?home', 'take-home'), (r'live[- ]coding', 'live coding'),
               (r'coding (challenge|test|exercise|assessment|interview|round)', 'coding challenge'),
-              (r'technical (test|assessment|challenge|exercise|assignment)', 'teste técnico'),
+              (r'technical (test|assessment|challenge(?!s)|exercise|assignment)', 'teste técnico'),   # the plural is the daily work, not a step
               (r'(teste|prova|desafio|case|avalia[cç][aã]o) t[eé]cnic[oa]', 'teste técnico'),
               (r'pair[- ]programming (interview|session|exercise)', 'pair programming'),
               (r'\b(hackerrank|codility|codesignal|testgorilla|coderbyte|leetcode|devskiller|qualified\.io)\b', None)]
