@@ -240,6 +240,11 @@ usa). Ganchos e Planou rodam com o tempo que sobra do teto (até nove décimos d
 gravados. O teto é o mesmo `timeout` que o runner dá ao tick (ele passa `AGENT_TICK_CEILING_S`, já encurtado perto do
 fim do ciclo). O `AVISO (tick)` sozinho não acorda a sessão: vai para o `avisos.log` e sai junto na próxima acordada.
 
+Gancho que falha (PLN1503): o erro de um gancho, inclusive `SystemExit`, sai como `FONTE QUEBRADA (<gancho>): <causa>`
+(exit 2, com o mesmo silêncio de repetição) e só ele fica de fora do resto do tick. A volta (`RECUPERADO` no
+`avisos.log`, `FONTE RECUPERADA` na saída) só é anunciada por um tick que terminou (exit 0 ou 2): tick que morreu não
+diz nada sobre as fontes, e o anúncio fica para o próximo tick bom.
+
 Tick preso (PLN0241): se mesmo assim o tick pesado ficar preso (estado D, ou sem terminar), o runner não espera por ele
 para sempre. Ele confere o processo por `/proc`, sem `wait` bloqueante, e depois de `RUNNER_TICK_STUCK_S` (padrão: o
 teto do tick mais 30 s, e nunca depois do fim do ciclo) deixa o tick para trás: anota em `cache/runner/tick.preso` (pid,

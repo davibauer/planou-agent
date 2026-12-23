@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.157.24 (2026-12-23)
+- Corrigido: um gancho que falhava (por exemplo, por falta de credencial numa fonte que ele consulta) derrubava o tick inteiro, e nenhuma fonte aparecia. Agora só ele fica de fora: o erro sai como `FONTE QUEBRADA (<gancho>): <causa>`, em uma linha, com a mesma regra de repetição das fontes, e as fontes e os outros ganchos seguem normalmente.
+- Corrigido: depois de um tick que morreu no meio, o runner anunciava `FONTE RECUPERADA` para fontes que continuavam quebradas. Agora a volta só é anunciada quando o tick termina.
+
 ## 0.157.23 (2026-12-23)
 - Corrigido: no job-scout, palavras comuns contavam como tecnologia pedida e distorciam o `match~` da vaga. "Contains" não conta mais Docker, "interest" não conta APIs, "disaster" e "cadastro" não contam DevSecOps, "fragile" não conta Ágil, "incidental" não conta SRE, "opcional" não conta Compliance e "go to market" não conta Go, entre outras. As formas certas seguem contando, e "RESTful" e "contêiner" passaram a contar.
 - Corrigido: logo depois do disparo, o integrador do release podia ser dado como parado por um instante, o que faria o `wait` voltar antes da hora ou deixaria um segundo integrador começar. Agora a checagem lê de novo, por até cerca de 1 segundo, antes de responder.

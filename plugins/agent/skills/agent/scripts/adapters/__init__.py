@@ -48,6 +48,8 @@ HOOK (Gancho) -- runs around the sources
                           extra blocks. Anything that leaves the instance folder calls core.exige_live() first
   ao_anotar(ctx, p)       --pendente pN k=v changed a pending item (before it is saved): mirror it elsewhere
   args(ap) / cli(a, ctx)  optional extra CLI flags
+  Failure in the tick (cruza, run, texto, publica): raise SystemExit(msg) or any exception -> "FONTE QUEBRADA (nome):
+  msg", exit 2; that hook sits out the rest of the tick, the sources and the other hooks go on (PLN1503)
 
 ctx (Contexto): s (state), res, quebrados [(nome, erro)], dry, agora, cfg (instance config), so, args, fontes
 (instances by name), live.

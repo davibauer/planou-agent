@@ -62,7 +62,7 @@ Sem instância (`/agent` sozinho): `python3 $S/scripts/agent.py` lista as instâ
 ## O que o runner traz
 
 - **Saída vazia e exit 0** não acontece (o runner não acorda à toa). `== RUNNER CICLO` sozinho não é conteúdo: só relançar (seção Runner). Exit 2 = `FONTE QUEBRADA (<fonte>): <causa>`:
-  dizer a causa e o conserto em uma linha; as outras fontes continuam valendo. `FONTE RECUPERADA` fecha o assunto.
+  dizer a causa e o conserto em uma linha; as outras fontes continuam valendo. Um gancho que falhou sai na mesma linha, com o nome dele. `FONTE RECUPERADA` fecha o assunto.
   Fonte sem rede da empresa numa instância com bloco `vpn` no config (PLN1279): `python3 $S/scripts/vpn.py --agent <instância> status`
   e, desconectada, `... up`. Saída 0 = conectou sozinha, seguir. Saída 1 no `up` = não conectou: não repetir o `up`
   (o servidor pode travar a conta); avisar a pessoa pelo Planou com as linhas do log que o comando mostrou (já sem

@@ -248,6 +248,19 @@ def monta(cfg):
     return ctx, fontes, ganchos
 
 
+def _erro_gancho(e):
+    """The error of a hook for its FONTE QUEBRADA line: one line, without anything that looks like a secret."""
+    if isinstance(e, SystemExit):
+        if e.code is None or isinstance(e.code, int): return f'saiu com codigo {e.code or 0}, sem mensagem'
+        texto = str(e.code)
+    else: texto = f'{type(e).__name__}: {e}'
+    try:
+        from watch_core import planou
+        limpo = planou.clean_text(texto)
+    except Exception: limpo = None
+    return limpo or f'{type(e).__name__}: mensagem omitida'
+
+
 def _captura(fn, *a):
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf): ok = fn(*a)
@@ -904,6 +917,19 @@ def main(argv=None):
     ctx.agora = datetime.now(timezone.utc)
     ativos = [g for g in ganchos if not (g.so_sem_filtro and a.so) and all(r in res for r in g.requer)]
 
+    # PLN1503: one hook that fails (SystemExit included: a source it asks says so without a credential) never takes the
+    # sources and the other hooks with it. It becomes FONTE QUEBRADA (<hook>), like a source, and sits out the rest of
+    # the tick. core.Teste (the test mode guard) still ends the tick; FonteLenta and KeyboardInterrupt pass.
+    falhos = []
+
+    def _gancho(g, corpo, *args):
+        if g in falhos: return None
+        try: return corpo(*args)
+        except core.Teste: raise
+        except (SystemExit, Exception) as e:
+            falhos.append(g); quebrados.append((g.nome, _erro_gancho(e)))
+            return None
+
     def _fase(nome, corpo):
         if cortes: return
         resta = fim_tick - time.monotonic()
@@ -934,14 +960,14 @@ def main(argv=None):
             except Exception as e:
                 pl_lines.append(f'AVISO (planou): {type(e).__name__}: {str(e)[:160]}')
         if not dry:
-            cruzadas = [r for g in ativos for r in (g.cruza(ctx) or [])]
+            cruzadas = [r for g in ativos for r in (_gancho(g, lambda: list(g.cruza(ctx) or [])) or [])]
             fontes_ok = [q for f in sel if f.nome in res for q in f.lembrar]     # broken source: no reminder without evidence
             lembrar = core.lembretes_devidos(s, ctx.agora, fontes_ok)
             for p in lembrar: p['lembretes'] += 1; p['ultimo_lembrete'] = ctx.agora.isoformat()
             resolvidas = [r for f in sel if f.nome in res for r in f.resolvidas(res[f.nome])] + cruzadas
         for g in ativos:
             if dry and not g.roda_em_dry: continue
-            valores[g.nome] = g.run(ctx)
+            valores[g.nome] = _gancho(g, g.run, ctx)
 
     _fase('ganchos', _antes)
     if moved:
@@ -958,9 +984,9 @@ def main(argv=None):
         if cortes: out['avisos'] = [_aviso_corte(cortes, fim_tick)]
         print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
         _sai(2 if quebrados else 0, cortou or bool(cortes))
-    textos = {g.nome: g.texto(valores[g.nome]) for g in ganchos if valores.get(g.nome) is not None}
+    textos = {g.nome: _gancho(g, g.texto, valores[g.nome]) for g in ganchos if valores.get(g.nome) is not None}
     for g in ganchos:                            # a hook may move another's block (alertas_azure: nao_acordar_junto)
-        if valores.get(g.nome) is not None and hasattr(g, 'ajusta_textos'): g.ajusta_textos(ctx, valores, textos)
+        if valores.get(g.nome) is not None and hasattr(g, 'ajusta_textos'): _gancho(g, g.ajusta_textos, ctx, valores, textos)
     blocos, pecas = [], []                      # pecas: (fixed, block) in output order
     fixo_padrao = cfg.get('separador') == 'fixo'
 
@@ -985,7 +1011,7 @@ def main(argv=None):
         if g.posicao == 'depois' and textos.get(g.nome): _add(textos[g.nome])
     def _depois():
         for g in ativos:
-            for x in (g.publica(ctx, list(blocos)) or []):
+            for x in (_gancho(g, lambda: list(g.publica(ctx, list(blocos)) or [])) or []):
                 if x: _add(x)
         try:
             if pl_ww:                              # the manifest first: after() ends with the heartbeat that takes it

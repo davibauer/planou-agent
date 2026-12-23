@@ -979,7 +979,9 @@ while true; do
     else
       printf '%s\n%s\n' "$(printf '%s\n' "$ant" "$sig" | broken_names | tr '\n' ' ')" "$agora" > "$D/quebrado.sig"
     fi
-  elif [ -n "$ant" ] && ! grep -q '^voltou' "$D/quebrado.sig"; then
+  # PLN1503: only a tick that ended (0, or 2 with something broken) says a source came back. One that died (1, 124, 137)
+  # may not have run it: quebrado.sig stays as it was and the next good tick tells the return
+  elif { [ "$rc" = 0 ] || [ "$rc" = 2 ]; } && [ -n "$ant" ] && ! grep -q '^voltou' "$D/quebrado.sig"; then
     echo "voltou $(date +%H:%M)" >> "$D/quebrado.sig"
     printf '%s\t%s\n' "$(date +%FT%T)" "RECUPERADO: ${ant//$'\n'/ } " >> "$D/avisos.log"
     [ "$n" -gt 0 ] && echo "FONTE RECUPERADA: ${ant//$'\n'/ }  voltou a responder" >> "$D/tick.tmp"
