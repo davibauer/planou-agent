@@ -48,6 +48,10 @@ WAIT_MAX_MIN = 20
 # The launcher writes the pid before the start, so a round it wrote always has both. A start with no pid comes from an
 # older round or one written by hand: it counts as running for this long after the start, then as ended.
 START_GRACE_S = 60
+# During an execve (nohup becoming bash) /proc/<pid>/cmdline of a live process reads empty for a moment: alive() reads it
+# again, this many times and this far apart, before it answers.
+CMDLINE_TRIES = 50
+CMDLINE_EVERY_S = 0.02
 NEW_ROUND_TRIES = 5        # new_round: tries when the rounds folder vanishes under it (a refused prepare)
 LAUNCH_LOCK = '.launch.lock'   # in the rounds folder: checking for a running round and starting one are one step
 MCP_ENV = {'ENABLE_CLAUDEAI_MCP_SERVERS': 'false'}   # the documented switch for the claude.ai connectors
@@ -297,6 +301,12 @@ def _proc(n):
         return None
 
 
+def _argv(n):
+    """The argv elements of /proc/<n>/cmdline, [] when it is empty (a zombie, or a process in the middle of an execve).
+    Raises OSError."""
+    with open(f'/proc/{n}/cmdline', 'rb') as f: return [a for a in f.read().split(b'\0') if a]
+
+
 def _mine(n):
     try: return os.stat(f'/proc/{n}').st_uid == os.getuid()
     except OSError: return False
@@ -309,12 +319,13 @@ def _real(x):
 def alive(pid, d):
     """Whether the round in `d`, started as the group leader `pid`, still runs.
     The leader alive: it must be this round's shell, with the round folder as one of its argv elements (a reused pid
-    has another command line), both sides compared by realpath. The leader gone or a zombie: the CLI may outlive its
-    shell, so any live process of this user still in the group counts (the kernel does not hand out a pid that is still
-    a process group id). The members are not matched by argv: the CLI renames its process title. A group of another
-    user (os.killpg says PermissionError) is checked by /proc the same way. A pid of 1 or less or too big for a pid (a
-    corrupted pid file) is never a round. Without a readable /proc, os.killpg on the group answers alone (EPERM: not
-    ours)."""
+    has another command line), both sides compared by realpath. An empty command line is not an answer yet (an execve
+    under way): it is read again for about a second at most, and still empty is not this round. The leader gone or a
+    zombie: the CLI may outlive its shell, so any live process of this user still in the group counts (the kernel does
+    not hand out a pid that is still a process group id). The members are not matched by argv: the CLI renames its
+    process title. A group of another user (os.killpg says PermissionError) is checked by /proc the same way. A
+    pid of 1 or less or too big for a pid (a corrupted pid file) is never a round. Without a readable /proc, os.killpg
+    on the group answers alone (EPERM: not ours)."""
     if not isinstance(pid, int) or pid <= 1: return False
     denied = False
     try: os.killpg(pid, 0)
@@ -322,14 +333,17 @@ def alive(pid, d):
     except PermissionError: denied = True
     except (OSError, OverflowError): return False   # EINVAL, or a number past what pid_t holds
     if not os.path.isdir('/proc/self'): return not denied   # EPERM: no member is ours, so not this round
-    leader = _proc(pid)
-    if leader and leader[0] != 'Z':
-        try:
-            with open(f'/proc/{pid}/cmdline', 'rb') as f: argv = f.read().split(b'\0')
-        except OSError:
-            return not denied
-        want = _real(d)
-        return leader[1] == pid and any(a.startswith(b'/') and _real(a) == want for a in argv)
+    for left in reversed(range(CMDLINE_TRIES)):
+        leader = _proc(pid)               # read again too: a leader that died meanwhile is for the group check below
+        if not leader or leader[0] == 'Z': break
+        if leader[1] != pid: return False
+        try: argv = _argv(pid)
+        except OSError: return not denied
+        if argv:
+            want = _real(d)
+            return any(a.startswith(b'/') and _real(a) == want for a in argv)
+        if not left: return False
+        time.sleep(CMDLINE_EVERY_S)
     try: procs = os.listdir('/proc')
     except OSError: return not denied
     for n in procs:

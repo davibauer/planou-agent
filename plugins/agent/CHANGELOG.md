@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.157.23 (2026-12-23)
+- Corrigido: no job-scout, palavras comuns contavam como tecnologia pedida e distorciam o `match~` da vaga. "Contains" não conta mais Docker, "interest" não conta APIs, "disaster" e "cadastro" não contam DevSecOps, "fragile" não conta Ágil, "incidental" não conta SRE, "opcional" não conta Compliance e "go to market" não conta Go, entre outras. As formas certas seguem contando, e "RESTful" e "contêiner" passaram a contar.
+- Corrigido: logo depois do disparo, o integrador do release podia ser dado como parado por um instante, o que faria o `wait` voltar antes da hora ou deixaria um segundo integrador começar. Agora a checagem lê de novo, por até cerca de 1 segundo, antes de responder.
+
 ## 0.157.22 (2026-12-23)
 - Novo comando para dizer de quem é uma gravação: `agent.py <instância> --dono '<AAAA-MM-DD HH-MM-SS>' <agent>` grava o dono e confirma em uma linha. Data em formato errado ou agent que não existe é recusado com o motivo, sem gravar nada.
 - Corrigido: `python3 -m watch_core.recordings --dono ...` saía sem erro e sem gravar o dono. Agora recusa e mostra o comando certo.

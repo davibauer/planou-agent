@@ -254,27 +254,34 @@ def company_ok(name):
 # Generic technology vocabulary: what the job ASKS for (found in the description) against what you HAVE (config "skills":
 # list of labels from this vocabulary, or [regex, label] for something not here). Score = have / asked. It is a cheap
 # number for sorting, not the judgment: synonyms and "nice to have" are not told apart.
+# A pattern must not match inside an everyday word, in English or Portuguese ("disaster" and "cadastro" are not SAST/DAST).
+# REST and Go are everyday words themselves: only fixed expressions of the word are left out and a doubtful case counts,
+# because missing a technology the job asks for is worse than counting a common word. The search ignores case; inside
+# (?-i:...) it does not, so "the rest" is left out and "the REST layer" counts.
+REST = r'\brestful\b|(?-i:\bREST\b)|\brest\b(?-i:(?<![Tt]he rest))(?! (?:of|days?|periods?|breaks?|assured|easy)\b)'
+GO = (r'golang|(?<!\bno-)(?<!\bas[ -]you[ -])(?<!\bready to )\bgo\b'
+      r'(?!-(?:to|live|getters?|beyond)\b| (?:to[ -]market|live|beyond|above and|the extra mile)\b| ?/ ?no-go\b)')
 TECH = [
-    (r'\bkubernetes|\bk8s\b|\baks\b|\beks\b|\bgke\b', 'Kubernetes'), (r'\bdocker\b|contain', 'Docker'), (r'\bhelm\b', 'Helm'),
+    (r'\bkubernetes|\bk8s\b|\baks\b|\beks\b|\bgke\b', 'Kubernetes'), (r'\bdocker\b|cont(?:ai|ei|êi)ner', 'Docker'), (r'\bhelm\b', 'Helm'),
     (r'argo ?cd', 'Argo CD'), (r'\bterraform\b', 'Terraform'), (r'\bpulumi\b', 'Pulumi'), (r'\bbicep\b|\barm templates?\b', 'Bicep/ARM'),
     (r'\bansible\b', 'Ansible'), (r'\bazure\b', 'Azure'), (r'\baws\b|amazon web services', 'AWS'), (r'\bgcp\b|google cloud', 'GCP'),
     (r'azure devops|\bado\b', 'Azure DevOps'), (r'github actions', 'GitHub Actions'), (r'gitlab', 'GitLab CI'), (r'\bjenkins\b', 'Jenkins'),
     (r'\bharness\b', 'Harness'), (r'circleci', 'CircleCI'), (r'prometheus', 'Prometheus'), (r'grafana', 'Grafana'), (r'datadog', 'Datadog'),
     (r'new relic', 'New Relic'), (r'opentelemetry|\botel\b', 'OpenTelemetry'), (r'\belk\b|elasticsearch|opensearch', 'Elastic'),
     (r'splunk', 'Splunk'), (r'\blinux\b', 'Linux'), (r'\bbash\b|shell script', 'Bash'), (r'powershell', 'PowerShell'),
-    (r'\bpython\b', 'Python'), (r'\.net\b|\bc#|dotnet|asp\.net', '.NET/C#'), (r'\bjava\b(?!script)', 'Java'), (r'\bgo\b|golang', 'Go'),
+    (r'\bpython\b', 'Python'), (r'\.net\b|\bc#|dotnet|asp\.net', '.NET/C#'), (r'\bjava\b(?!script)', 'Java'), (GO, 'Go'),
     (r'\brust\b', 'Rust'), (r'node\.?js|\bnode\b', 'Node.js'), (r'typescript', 'TypeScript'), (r'javascript', 'JavaScript'),
     (r'\breact\b', 'React'), (r'angular', 'Angular'), (r'\bphp\b|laravel', 'PHP'), (r'\bruby\b|(?<!guard[\s-])\brails\b', 'Ruby'), (r'kotlin', 'Kotlin'),
     (r'\bsql server\b|t-sql|mssql', 'SQL Server'), (r'postgres', 'PostgreSQL'), (r'mysql', 'MySQL'), (r'mongodb', 'MongoDB'),
-    (r'cosmos ?db', 'Cosmos DB'), (r'\bredis\b', 'Redis'), (r'kafka', 'Kafka'), (r'rabbitmq', 'RabbitMQ'), (r'service bus', 'Service Bus'),
-    (r'microservi', 'Microsserviços'), (r'\bapi(s)?\b|rest\b|graphql', 'APIs'), (r'serverless|lambda|azure functions', 'Serverless'),
-    (r'devsecops|appsec|sast|dast', 'DevSecOps'), (r'sonar', 'SonarQube'), (r'snyk', 'Snyk'), (r'vault\b', 'Vault'), (r'key vault', 'Key Vault'),
-    (r'\biam\b|entra id|azure ad|active directory', 'IAM'), (r'soc ?2|iso ?27001|pci|hipaa|lgpd|gdpr', 'Compliance'),
+    (r'cosmos ?db', 'Cosmos DB'), (r'\bredis\b', 'Redis'), (r'kafka', 'Kafka'), (r'rabbitmq', 'RabbitMQ'), (r'\bservice bus(?:es)?\b', 'Service Bus'),
+    (r'microservi', 'Microsserviços'), (r'\bapi(s)?\b|graphql|' + REST, 'APIs'), (r'serverless|lambda|azure functions', 'Serverless'),
+    (r'devsecops|appsec|\bsast\b|\bdast\b', 'DevSecOps'), (r'sonar', 'SonarQube'), (r'snyk', 'Snyk'), (r'vault\b', 'Vault'), (r'key vault', 'Key Vault'),
+    (r'\biam\b|entra id|azure ad|active directory', 'IAM'), (r'soc ?2|iso ?27001|\bpci(?:[ -]?dss)?\b|hipaa|lgpd|gdpr', 'Compliance'),
     (r'\bllms?\b|large language model', 'LLM'), (r'agentic|ai agents?|agentes? de ia', 'Agentes de IA'), (r'\bmcp\b|model context protocol', 'MCP'),
-    (r'\brag\b|retrieval', 'RAG'), (r'langchain|langgraph', 'LangChain'), (r'crewai', 'CrewAI'), (r'openai|anthropic|claude|gpt', 'APIs de LLM'),
+    (r'\brag\b|retrieval', 'RAG'), (r'langchain|langgraph', 'LangChain'), (r'crewai', 'CrewAI'), (r'openai|\banthropic\b|claude|gpt', 'APIs de LLM'),
     (r'machine learning|\bml\b|mlops', 'ML/MLOps'), (r'blockchain|web3|smart contracts?|solidity|evm', 'Blockchain'),
-    (r'\bsre\b|site reliability|on-?call|incident', 'SRE/on-call'), (r'finops|cost optim', 'FinOps'), (r'networking|vpc|vnet|dns|load balanc', 'Redes cloud'),
-    (r'\bscrum\b|agile|kanban', 'Ágil'), (r'mentor|lideran|leadership|tech lead', 'Liderança técnica'),
+    (r'\bsre\b|site reliability|on-?call|\bincident(?:s|es?)?\b', 'SRE/on-call'), (r'finops|cost optim', 'FinOps'), (r'networking|vpc|vnet|dns|\bload balanc', 'Redes cloud'),
+    (r'\bscrum\b|\bagile\b|kanban', 'Ágil'), (r'\bmentor|lideran|leadership|\btech lead', 'Liderança técnica'),
 ]
 _SKILLS_CFG = _CFG.get('skills') or []
 SKILLS = {h for h in _SKILLS_CFG if isinstance(h, str)}
