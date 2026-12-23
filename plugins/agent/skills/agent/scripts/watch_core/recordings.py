@@ -76,6 +76,7 @@ RUN_SH = f'{ATA_SKILL}/run.sh'
 BRT = timezone(timedelta(hours=-3))
 STEM_RE = re.compile(r'^(\d{4}-\d{2}-\d{2}) (\d{2})-(\d{2})-(\d{2})(?: - .+)?$')   # OBS puro, ou ja com ' - <reuniao>' no fim
 TS_LEN = 19                            # 'YYYY-MM-DD HH-MM-SS'
+TS_FMT = '%Y-%m-%d %H-%M-%S'
 SOBREPOSICAO_MIN = timedelta(minutes=5)  # o video tem que cobrir ao menos isto do evento (ou metade, se o evento for curto)
 ANTES_MAX = timedelta(minutes=20)     # REC apertado ate 20 min antes do inicio do evento ainda e' a reuniao
 NAO_GRAVADA_APOS = timedelta(minutes=30)   # evento terminado ha mais que isso sem video = "nao gravada"
@@ -653,8 +654,13 @@ def reivindica(agent, pares, dry=False):
 
 
 def forca_dono(ts, agent):
-    """Dono na mao (a transcricao mostrou que o video e' de outra reuniao): este agent fica com o video e os outros largam."""
+    """Dono na mao (a transcricao mostrou que o video e' de outra reuniao): este agent fica com o video e os outros largam.
+    ts que nao e' uma data 'YYYY-MM-DD HH-MM-SS': ValueError, sem gravar. Quem confere se o agent existe e' o
+    `agent.py <instancia> --dono`. O video em si nao e' procurado nas pastas (drive lento, arquivo ja movido)."""
     import fcntl
+    try: certo = datetime.strptime(ts, TS_FMT).strftime(TS_FMT) == ts     # strptime sozinho aceita '2026-9-5 1-2-3'
+    except ValueError: certo = False
+    if not certo: raise ValueError(f'data da gravacao invalida: {ts!r} (o formato e\' AAAA-MM-DD HH-MM-SS, o do nome do video)')
     os.makedirs(os.path.dirname(DONOS), exist_ok=True)
     with open(DONOS + '.lock', 'w') as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
@@ -795,7 +801,10 @@ def cli(eventos, rotulo='da agenda', aviso=None):
     ap.add_argument('--horas', type=float, default=24); ap.add_argument('--acoes', metavar='WORKDIR'); ap.add_argument('--json', action='store_true')
     ap.add_argument('--dono', nargs=2, metavar=('TS', 'AGENT'), help="'YYYY-MM-DD HH-MM-SS' agent — o video passa a ser deste agent (os outros largam)")
     a = ap.parse_args()
-    if a.dono: forca_dono(a.dono[0], a.dono[1]); print(f'{a.dono[0]} -> {a.dono[1]}'); return
+    if a.dono:
+        try: forca_dono(a.dono[0], a.dono[1])
+        except ValueError as e: sys.exit(str(e))
+        print(f'{a.dono[0]} -> {a.dono[1]}'); return
     if a.acoes:
         for x in acoes_da_ata(a.acoes): print(f'{"★" if x["minha"] else " "} #{x["n"]} {x["acao"]} · {x["resp"]}' + (f' · prazo {x["prazo"]}' if x['prazo'] else ''))
         return
@@ -805,3 +814,8 @@ def cli(eventos, rotulo='da agenda', aviso=None):
     if aviso: aviso(agora)
     if not sit: print(f'nenhuma reuniao {rotulo} nas ultimas {a.horas:g} h'); return
     imprime(sit)
+
+
+if __name__ == '__main__':     # python3 -m watch_core.recordings: a agenda e os agents sao da instancia, aqui nao ha comando
+    sys.exit("watch_core.recordings nao e' um comando: use agent.py <instancia> --dono '<AAAA-MM-DD HH-MM-SS>' <agent> "
+             'ou agent.py <instancia> --so gravacoes --dry')

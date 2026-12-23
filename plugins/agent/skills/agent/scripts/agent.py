@@ -29,6 +29,9 @@ Usage:
                                         plus the old behavior_config.code-review.public_repos (dev_brief.py)
   agent.py <instance> --pending         pending queue (alias --pendentes)
   agent.py <instance> --resolve pN      takes an item out of the queue (alias --resolver)
+  agent.py <instance> --dono '<YYYY-MM-DD HH-MM-SS>' <agent>
+                                        the recording belongs to this agent (name or alias) and the others let it go
+                                        (recording_owner); a bad date or an unknown agent is refused, nothing written
   agent.py <instance> --runner-env      shell assignments for runner.sh (ROOT, LIVE, INTERVAL, ERR, WAKE, BROKEN_S: the
                                         grouped blocks of wake.py); never fails on a
                                         bad config, it reports it in ERR
@@ -676,6 +679,29 @@ def status(cfg, err):
                                       'last_empty_tick': rd_file('ultimo_vazio'), 'next_heavy': rd_file('next_heavy')}}
 
 
+def recording_owner(cfg, rest):
+    """--dono '<ts>' <agent> (PLN1497): the owner of a recording by hand (recordings.forca_dono). The agent is one of the
+    team list, of the instances or this one, by name or alias; what goes to the file is the name its own tick claims
+    recordings with (paths.agent: the config "agent" wins over the instance name)."""
+    if len(rest) != 3 or rest[0] != '--dono':
+        sys.exit(f"uso: agent.py {paths.NAME} --dono '<AAAA-MM-DD HH-MM-SS>' <agent>")
+    import team_agents
+    from watch_core import agents, recordings
+    ts, name = rest[1:]
+    try: team = team_agents.all_agents()
+    except team_agents.AgentsError as e: sys.exit(f'dono nao gravado: {e}')
+    owners = {paths.WORK_WATCH_PREFIX + n: paths.WORK_WATCH_PREFIX + n for n in paths.instancias()}   # not migrated yet too
+    configs = {**team_agents.instances(), paths.NAME: cfg}
+    for a in team + [{'name': paths.NAME, 'aliases': []}]:
+        owner = agents.agent_of(configs.get(a['name']), a['name'])
+        owners.update(dict.fromkeys([a['name'], *a['aliases'], owner], owner))
+    owner = owners.get(name) or owners.get(agents.canonical_agent(name))
+    if not owner: sys.exit(f'dono nao gravado: agent desconhecido {name!r} (conhecidos: {", ".join(sorted(set(owners.values())))})')
+    try: recordings.forca_dono(ts, owner)
+    except ValueError as e: sys.exit(f'dono nao gravado: {e}')
+    print(f'gravacao {ts}: dono agora e {owner}')
+
+
 def main(argv=None):
     global _INICIO
     _INICIO = time.monotonic()                   # also when a caller imports agent and runs main() later
@@ -741,6 +767,7 @@ def main(argv=None):
     if '--workspace' in rest:                      # the instance workspace (workspace.py); answers and leaves
         import workspace
         return workspace.cli(rest[rest.index('--workspace') + 1:])
+    if '--dono' in rest: return recording_owner(cfg, rest)   # PLN1497; an explicit command, so test mode writes too
     if err: sys.exit(f'{paths.NAME}: config com erro: ' + '; '.join(err))
     if '--dry' not in rest and cfg.get('live') is True:   # PLN0982: the live tick makes a missing workspace too (test
         import workspace                           # mode touches nothing outside); a failure is a quiet AVISO (tick)

@@ -264,7 +264,7 @@ TECH = [
     (r'splunk', 'Splunk'), (r'\blinux\b', 'Linux'), (r'\bbash\b|shell script', 'Bash'), (r'powershell', 'PowerShell'),
     (r'\bpython\b', 'Python'), (r'\.net\b|\bc#|dotnet|asp\.net', '.NET/C#'), (r'\bjava\b(?!script)', 'Java'), (r'\bgo\b|golang', 'Go'),
     (r'\brust\b', 'Rust'), (r'node\.?js|\bnode\b', 'Node.js'), (r'typescript', 'TypeScript'), (r'javascript', 'JavaScript'),
-    (r'\breact\b', 'React'), (r'angular', 'Angular'), (r'\bphp\b|laravel', 'PHP'), (r'\bruby\b|rails', 'Ruby'), (r'kotlin', 'Kotlin'),
+    (r'\breact\b', 'React'), (r'angular', 'Angular'), (r'\bphp\b|laravel', 'PHP'), (r'\bruby\b|(?<!guard[\s-])\brails\b', 'Ruby'), (r'kotlin', 'Kotlin'),
     (r'\bsql server\b|t-sql|mssql', 'SQL Server'), (r'postgres', 'PostgreSQL'), (r'mysql', 'MySQL'), (r'mongodb', 'MongoDB'),
     (r'cosmos ?db', 'Cosmos DB'), (r'\bredis\b', 'Redis'), (r'kafka', 'Kafka'), (r'rabbitmq', 'RabbitMQ'), (r'service bus', 'Service Bus'),
     (r'microservi', 'Microsserviços'), (r'\bapi(s)?\b|rest\b|graphql', 'APIs'), (r'serverless|lambda|azure functions', 'Serverless'),

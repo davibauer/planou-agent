@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.157.22 (2026-12-23)
+- Novo comando para dizer de quem é uma gravação: `agent.py <instância> --dono '<AAAA-MM-DD HH-MM-SS>' <agent>` grava o dono e confirma em uma linha. Data em formato errado ou agent que não existe é recusado com o motivo, sem gravar nada.
+- Corrigido: `python3 -m watch_core.recordings --dono ...` saía sem erro e sem gravar o dono. Agora recusa e mostra o comando certo.
+- Corrigido: no job-scout, vaga que falava de "guardrails" (ou "guard rails") contava Ruby entre as tecnologias pedidas. "Rails" e "Ruby on Rails" continuam contando.
+
 ## 0.157.21 (2026-12-23)
 - Corrigido: fonte cujo nome tem sublinhado, número, espaço, acento ou parênteses (ex.: `radar_feeds`) ficava fora da trava de erro repetido. Quebrada sozinha, acordava a sessão em todo tick; quebrada pela primeira vez ao lado de outra já avisada, ninguém era avisado. Agora ela segue a mesma regra das outras: avisa na primeira vez e só repete depois de 60 minutos (ou do `broken_repeat_min` da instância), e a volta dela é registrada com o nome inteiro. Uma fonte dessas que já estava quebrada acorda a sessão uma vez depois da atualização.
 - Corrigido: a checagem de saúde `sources` e o teste de versão nova (rollout) liam errado o nome de fonte com espaço, hífen, acento ou parênteses.

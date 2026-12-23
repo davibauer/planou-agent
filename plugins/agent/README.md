@@ -37,6 +37,7 @@ python3 $S/scripts/team_status.py [--json]    # o time numa tabela: sessão, run
 bash $S/scripts/team.sh <agente> [new]       # o launcher `team`: abre ou retoma a sessão do agente (uma por agente, com trava)
 python3 $S/scripts/team_lock.py explain <agente>  # quem segura a trava do `team`: a sessão rodando ou um shell ocioso que sobrou
 python3 $S/scripts/agent.py <instância> --evals      # casos de referência dos papéis da instância, em modo seco
+python3 $S/scripts/agent.py <instância> --dono '<AAAA-MM-DD HH-MM-SS>' <agent>  # a gravação dessa hora passa a ser deste agent (nome ou apelido); data errada ou agent desconhecido: recusa sem gravar
 python3 $S/scripts/agent.py <instância> --docs       # o manifesto da aba Papel do Planou, como o heartbeat manda
 python3 $S/scripts/evals.py [comportamento ...]      # os mesmos casos, de todos os comportamentos do plugin
 python3 $S/scripts/agent.py <instância>              # um tick (modo teste = dry)

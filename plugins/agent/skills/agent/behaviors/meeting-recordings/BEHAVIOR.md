@@ -63,8 +63,7 @@ $A --agenda                              # blocos das últimas e próximas 24 h 
 
 ```bash
 $A --so gravacoes --since <query_hours>h --dry     # o bloco da janela, sem gravar nada
-env PYTHONPATH=$S/scripts python3 -c 'from watch_core import recordings as r; r.forca_dono("<ts>", "<agent>")'
-                                                  # o vídeo "<AAAA-MM-DD HH-MM-SS>" passa a ser deste agent
+$A --dono '<AAAA-MM-DD HH-MM-SS>' <agent>          # o vídeo dessa hora (a do nome do arquivo) passa a ser deste agent
 ```
 
 ## Ferramentas e ações do papel
